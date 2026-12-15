@@ -9,7 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm, windows-2022]
+        os: [windows-2025, windows-11-arm]
+        effects: [default, forced]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -23,6 +24,18 @@ jobs:
       - name: Build the probe
         shell: pwsh
         run: cargo build --release --manifest-path probe/Cargo.toml
+      # DWM shows its materials as plain colors on a machine without a graphics card. This
+      # undocumented switch asks it for the effects anyway.
+      - name: Ask DWM for its effects without a graphics card
+        if: matrix.effects == 'forced'
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' -Name ForceEffectMode -Value 2 -Type DWord
+          Get-Process dwm | Select-Object Id, StartTime | Format-Table
+          Stop-Process -Name dwm -Force
+          Start-Sleep -Seconds 10
+          Get-Process dwm | Select-Object Id, StartTime | Format-Table
       - name: Probe
         shell: pwsh
         run: |
@@ -31,5 +44,5 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: mica-${{ matrix.os }}
+          name: mica-${{ matrix.os }}-${{ matrix.effects }}
           path: out

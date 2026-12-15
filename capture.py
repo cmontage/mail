@@ -42,6 +42,8 @@ user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WP
                                        wintypes.LPCWSTR, wintypes.UINT, wintypes.UINT,
                                        ctypes.POINTER(ctypes.c_size_t)]
 user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p,
                                          wintypes.DWORD]
 dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
@@ -49,25 +51,28 @@ dwmapi.DwmIsCompositionEnabled.argtypes = [ctypes.POINTER(wintypes.BOOL)]
 
 PERSONALIZE = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 VARIANTS = [
-    ("composition-mica-light", ["--mode", "composition", "--backdrop", "mica", "--extend"]),
-    ("composition-mica-dark",
-     ["--mode", "composition", "--backdrop", "mica", "--extend", "--dark"]),
-    ("composition-tabbed-light", ["--mode", "composition", "--backdrop", "tabbed", "--extend"]),
-    ("composition-acrylic-light",
-     ["--mode", "composition", "--backdrop", "acrylic", "--extend"]),
-    ("composition-mica-no-extend", ["--mode", "composition", "--backdrop", "mica"]),
-    ("composition-mica-no-redirection",
-     ["--mode", "composition", "--backdrop", "mica", "--extend", "--no-redirection"]),
-    ("composition-mica-no-redirection-no-extend",
-     ["--mode", "composition", "--backdrop", "mica", "--no-redirection"]),
-    ("composition-mica-blur-behind",
-     ["--mode", "composition", "--backdrop", "mica", "--blur-behind"]),
-    ("composition-none-extend", ["--mode", "composition", "--backdrop", "none", "--extend"]),
-    ("composition-unset", ["--mode", "composition"]),
-    ("hwnd-mica-extend", ["--mode", "hwnd", "--backdrop", "mica", "--extend"]),
-    ("hwnd-unset", ["--mode", "hwnd"]),
-    ("gdi-mica-extend", ["--mode", "gdi", "--backdrop", "mica", "--extend"]),
-    ("gdi-mica-blur-behind", ["--mode", "gdi", "--backdrop", "mica", "--blur-behind"]),
+    # Without a redirection bitmap: only what the swap chain shows stands over the backdrop.
+    ("bare-mica-light", ["--no-redirection", "--backdrop", "mica"]),
+    ("bare-mica-dark", ["--no-redirection", "--backdrop", "mica", "--dark"]),
+    ("bare-tabbed-light", ["--no-redirection", "--backdrop", "tabbed"]),
+    ("bare-tabbed-dark", ["--no-redirection", "--backdrop", "tabbed", "--dark"]),
+    ("bare-acrylic-light", ["--no-redirection", "--backdrop", "acrylic"]),
+    ("bare-acrylic-dark", ["--no-redirection", "--backdrop", "acrylic", "--dark"]),
+    ("bare-none", ["--no-redirection", "--backdrop", "none"]),
+    ("bare-unset", ["--no-redirection"]),
+    # With the redirection bitmap, as Slint's windows are: winit asks for blur behind, and
+    # the bitmap is cleared to transparent black.
+    ("blur-erase-mica-light", ["--blur-behind", "--erase-black", "--backdrop", "mica"]),
+    ("blur-erase-mica-dark",
+     ["--blur-behind", "--erase-black", "--backdrop", "mica", "--dark"]),
+    ("blur-erase-tabbed-light", ["--blur-behind", "--erase-black", "--backdrop", "tabbed"]),
+    ("blur-erase-unset", ["--blur-behind", "--erase-black"]),
+    ("extend-erase-mica-light", ["--extend", "--erase-black", "--backdrop", "mica"]),
+    ("erase-mica-light", ["--erase-black", "--backdrop", "mica"]),
+    ("blur-mica-light", ["--blur-behind", "--backdrop", "mica"]),
+    # The swap chain the app presents through today.
+    ("hwnd-mica-light", ["--mode", "hwnd", "--blur-behind", "--erase-black", "--backdrop",
+                         "mica"]),
 ]
 
 
@@ -93,6 +98,8 @@ def system_facts():
         "transparency": registry_value(winreg.HKEY_CURRENT_USER, PERSONALIZE,
                                        "EnableTransparency"),
         "apps_light": registry_value(winreg.HKEY_CURRENT_USER, PERSONALIZE, "AppsUseLightTheme"),
+        "force_effect_mode": registry_value(winreg.HKEY_LOCAL_MACHINE,
+                                            r"SOFTWARE\Microsoft\Windows\Dwm", "ForceEffectMode"),
         "composition": bool(composition.value),
         "remote_session": bool(user32.GetSystemMetrics(0x1000)),
         "screen": [user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)],
@@ -153,6 +160,36 @@ def foreground_title():
     buffer = ctypes.create_unicode_buffer(200)
     user32.GetWindowTextW(hwnd, buffer, 200)
     return buffer.value
+
+
+def foreground_facts():
+    hwnd = user32.GetForegroundWindow()
+    name = ctypes.create_unicode_buffer(200)
+    user32.GetClassNameW(hwnd, name, 200)
+    process = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process))
+    listing = subprocess.run(["tasklist", "/FI", f"PID eq {process.value}", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True).stdout.strip()
+    return {"title": foreground_title(), "class": name.value,
+            "process": listing.split(",")[0].strip('"') if listing else ""}
+
+
+def leave_first_run_page(out):
+    """A new Windows 11 profile opens on a page of privacy choices that covers the screen.
+
+    Its button to go on is at the bottom right. Press it until another window is in front."""
+    seen = []
+    width, height = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    for attempt in range(8):
+        facts = foreground_facts()
+        seen.append(facts)
+        if facts["process"].lower() not in ("wwahost.exe", "cloudexperiencehostbroker.exe",
+                                            "applicationframehost.exe"):
+            break
+        click(int(width * 0.847), int(height * 0.854))
+        time.sleep(3.0)
+        ImageGrab.grab(all_screens=True).save(out / f"first-run-{attempt}.png")
+    return seen
 
 
 def click(x, y):
@@ -234,6 +271,8 @@ def main():
     exe = str(Path(sys.argv[2]).resolve())
     out.mkdir(parents=True, exist_ok=True)
     facts = {"before": system_facts()}
+    ImageGrab.grab(all_screens=True).save(out / "desktop-at-start.png")
+    facts["first_run"] = leave_first_run_page(out)
     turn_transparency_on()
     facts["wallpaper_set"] = set_wallpaper(out)
     time.sleep(3.0)

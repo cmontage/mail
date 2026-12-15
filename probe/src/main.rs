@@ -4,7 +4,7 @@
 //! pixels lets the backdrop show through.
 #![cfg(windows)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -32,9 +32,9 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIFactory2, IDXGIOutput, IDXGISwapChain1,
 };
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection,
-    CreateRectRgn, DIB_RGB_COLORS, DeleteObject, EndPaint, HBITMAP, HDC, PAINTSTRUCT, SRCCOPY,
-    SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, BeginPaint, BitBlt, CreateCompatibleDC,
+    CreateDIBSection, CreateRectRgn, DIB_RGB_COLORS, DeleteObject, EndPaint, FillRect,
+    GetStockObject, HBITMAP, HBRUSH, HDC, PAINTSTRUCT, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
@@ -67,6 +67,7 @@ struct Args {
     extend: bool,
     no_redirection: bool,
     blur_behind: bool,
+    erase_black: bool,
     seconds: u32,
     title: String,
     rect: (i32, i32, i32, i32),
@@ -80,6 +81,7 @@ fn args() -> Args {
         extend: false,
         no_redirection: false,
         blur_behind: false,
+        erase_black: false,
         seconds: 10,
         title: "mica-probe".into(),
         rect: (20, 20, 700, 460),
@@ -111,6 +113,7 @@ fn args() -> Args {
             "--extend" => args.extend = true,
             "--no-redirection" => args.no_redirection = true,
             "--blur-behind" => args.blur_behind = true,
+            "--erase-black" => args.erase_black = true,
             "--seconds" => args.seconds = value().parse().expect("seconds"),
             "--title" => args.title = value(),
             "--rect" => {
@@ -156,6 +159,9 @@ struct Gdi {
 
 thread_local! {
     static GDI: RefCell<Option<Gdi>> = const { RefCell::new(None) };
+    /// Fill the redirection bitmap with transparent black when Windows asks to erase it, as
+    /// Slint's winit backend does for a renderer that presents with alpha.
+    static ERASE_BLACK: Cell<bool> = const { Cell::new(false) };
 }
 
 unsafe extern "system" fn window_proc(
@@ -173,7 +179,21 @@ unsafe extern "system" fn window_proc(
             let _ = unsafe { DestroyWindow(hwnd) };
             LRESULT(0)
         }
-        WM_ERASEBKGND => LRESULT(1),
+        WM_ERASEBKGND => {
+            if ERASE_BLACK.get() {
+                let mut rect = RECT::default();
+                unsafe {
+                    if GetClientRect(hwnd, &mut rect).is_ok() {
+                        FillRect(
+                            HDC(wparam.0 as *mut c_void),
+                            &rect,
+                            HBRUSH(GetStockObject(BLACK_BRUSH).0),
+                        );
+                    }
+                }
+            }
+            LRESULT(1)
+        }
         WM_PAINT => {
             let painted = GDI.with_borrow(|gdi| {
                 let Some(gdi) = gdi else { return false };
@@ -317,6 +337,7 @@ fn gdi_frame(pixels: &[u32], width: i32, height: i32) -> Result<Gdi> {
 
 fn main() -> Result<()> {
     let args = args();
+    ERASE_BLACK.set(args.erase_black);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
