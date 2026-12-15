@@ -1086,8 +1086,10 @@ msgstr ""
 
 #: ui/app.slint
 #: ui/components/profile-switcher.slint
+#: ui/components/sidebar.slint
 #: ui/dialogs/move-dialog.slint
 #: ui/dialogs/settings-dialog.slint
+#: ui/views/contacts-view.slint
 #: ui/views/files-view.slint
 msgid "All accounts"
 msgstr ""
@@ -3965,6 +3967,39 @@ msgid "Global Labels (local only)"
 msgstr ""
 
 #: ui/app.slint
+#: ui/components/tab-overview.slint
+#: ui/components/workspace-navigation.slint
+#: ui/dialogs/settings-dialog.slint
+msgid "Mail"
+msgstr ""
+
+#: ui/app.slint
+#: ui/components/tab-overview.slint
+#: ui/components/workspace-navigation.slint
+#: ui/dialogs/settings-dialog.slint
+#: ui/views/files-view.slint
+msgid "Files"
+msgstr ""
+
+#: ui/app.slint
+#: ui/components/tab-overview.slint
+#: ui/components/workspace-navigation.slint
+#: ui/dialogs/settings-dialog.slint
+#: ui/views/contacts-view.slint
+msgid "Contacts"
+msgstr ""
+
+#: ui/app.slint
+#: ui/auto-replies.slint
+#: ui/components/sidebar-controls.slint
+#: ui/components/tab-overview.slint
+#: ui/components/workspace-navigation.slint
+#: ui/dialogs/settings-dialog.slint
+#: ui/translation.slint
+msgid "Settings"
+msgstr ""
+
+#: ui/app.slint
 msgid "Drop to start a new message"
 msgstr ""
 
@@ -4192,14 +4227,6 @@ msgstr ""
 msgid "Turn off"
 msgstr ""
 
-#: ui/auto-replies.slint
-#: ui/components/sidebar-controls.slint
-#: ui/components/tab-overview.slint
-#: ui/components/workspace-navigation.slint
-#: ui/translation.slint
-msgid "Settings"
-msgstr ""
-
 #: ui/components/account-calendars.slint
 msgid "Reconnect calendar"
 msgstr ""
@@ -4268,6 +4295,7 @@ msgid "Connect Outlook calendar"
 msgstr ""
 
 #: ui/components/account-calendars.slint
+#: ui/components/calendar.slint
 msgid "Calendars"
 msgstr ""
 
@@ -7834,6 +7862,14 @@ msgid "ACCOUNTS"
 msgstr ""
 
 #: ui/components/sidebar.slint
+#: ui/dialogs/settings-dialog.slint
+#: ui/network.slint
+#: ui/views/contacts-view.slint
+#: ui/views/files-view.slint
+msgid "Accounts"
+msgstr ""
+
+#: ui/components/sidebar.slint
 #: ui/views/contacts-view.slint
 #: ui/views/files-view.slint
 msgid "Add account"
@@ -7883,26 +7919,6 @@ msgid "{n} tab open"
 msgid_plural "{n} tabs open"
 msgstr[0] ""
 msgstr[1] ""
-
-#: ui/components/tab-overview.slint
-#: ui/components/workspace-navigation.slint
-#: ui/dialogs/settings-dialog.slint
-#: ui/views/files-view.slint
-msgid "Files"
-msgstr ""
-
-#: ui/components/tab-overview.slint
-#: ui/components/workspace-navigation.slint
-#: ui/dialogs/settings-dialog.slint
-#: ui/views/contacts-view.slint
-msgid "Contacts"
-msgstr ""
-
-#: ui/components/tab-overview.slint
-#: ui/components/workspace-navigation.slint
-#: ui/dialogs/settings-dialog.slint
-msgid "Mail"
-msgstr ""
 
 #: ui/components/tab-overview.slint
 #: ui/components/workspace-navigation.slint
@@ -10930,11 +10946,6 @@ msgstr ""
 
 #: ui/dialogs/settings-dialog.slint
 msgid "General"
-msgstr ""
-
-#: ui/dialogs/settings-dialog.slint
-#: ui/network.slint
-msgid "Accounts"
 msgstr ""
 
 #: ui/dialogs/settings-dialog.slint
@@ -14445,6 +14456,14 @@ msgid "Earlier"
 msgstr ""
 
 #: ui/views/mail-list-pane.slint
+msgid "Unread"
+msgstr ""
+
+#: ui/views/mail-list-pane.slint
+msgid "Has attachments"
+msgstr ""
+
+#: ui/views/mail-list-pane.slint
 msgid "Show folders"
 msgstr ""
 
@@ -14454,14 +14473,6 @@ msgstr ""
 
 #: ui/views/mail-list-pane.slint
 msgid "An account can't check mail"
-msgstr ""
-
-#: ui/views/mail-list-pane.slint
-msgid "Unread"
-msgstr ""
-
-#: ui/views/mail-list-pane.slint
-msgid "Has attachments"
 msgstr ""
 
 #: ui/views/mail-list-pane.slint

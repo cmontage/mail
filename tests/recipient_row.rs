@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 slint::slint! {
     #[edition = "1.19"]
+    #[library_path(look) = "ui/looks/flectar"]
     import { RecipientRow } from "../ui/components/composer-controls.slint";
     import { ComposerRecipients } from "../ui/components/composer-fields.slint";
     import { ComposeContact } from "../ui/models.slint";
