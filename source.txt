@@ -1,1 +1,1 @@
-release v0.1.0-beta.1 *windows-x64.zip
+run 49682779069 flectar-mail-windows-look-x64
