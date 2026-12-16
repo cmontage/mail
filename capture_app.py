@@ -237,6 +237,8 @@ def save_settings(**fields):
 
 
 def saved_settings():
+    if not database().exists():
+        return None
     con = sqlite3.connect(database())
     try:
         row = con.execute("SELECT value FROM app_settings WHERE key = 'settings'").fetchone()
@@ -609,62 +611,64 @@ def main():
         print(json.dumps(result))
         sys.stdout.flush()
 
-    # A new profile opens on the welcome screen, which covers the window.
-    record("welcome-light", inactive=False, mail_first=False)
-    seed_local_account()
-    facts["settings_row_existed"] = save_settings(theme="light")
-    record("mail-light", settings=True, steps=[("enlarged", enlarged)])
-    # The app's theme against the system's, which stays light.
-    save_settings(theme="dark")
-    record("mail-dark", settings=True, steps=[("announced", settings_announced)])
-    # The system dark under a light app.
-    save_settings(theme="light")
-    set_system_light(False)
-    time.sleep(2.0)
-    record("system-dark-app-light", inactive=False)
-    set_system_light(True)
-    time.sleep(2.0)
-    # An app that follows the system, which changes under it.
-    save_settings(theme="system")
-    record("follow", inactive=False,
-           steps=[("system-dark", system_dark), ("system-light", system_light)])
-    set_system_light(True)
-    # The system's own title bar, over the app's tab bar.
-    save_settings(theme="light", windowFrame="system")
-    record("system-frame-light")
-    save_settings(theme="dark")
-    record("system-frame-dark", inactive=False)
-    # Without a bar at the window's top the material is Mica, not Mica Alt. The rail starts
-    # higher then, so nothing is clicked in it.
-    save_settings(theme="light", showTabs=False)
-    record("no-bar-light", mail_first=False)
-    save_settings(theme="dark")
-    record("no-bar-dark", mail_first=False)
-    save_settings(showTabs=True)
-    # A window made again after the app was hidden to the tray.
-    save_settings(theme="light", windowFrame="integrated", closeToTray=True, showTrayIcon=True)
-    record("tray-light", inactive=False, steps=[("shown-again", hidden_and_shown(exe))],
-           kill=True)
-    save_settings(theme="dark")
-    record("tray-dark", inactive=False, steps=[("shown-again", hidden_and_shown(exe))],
-           kill=True)
-    save_settings(theme="light", closeToTray=False, showTrayIcon=False)
-    # The other presenters.
-    record("gdi-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
-    record("gpu-light", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
-           wait_gpu=True)
-    save_settings(theme="dark")
-    record("gpu-dark", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
-           inactive=False, wait_gpu=True)
-    # The same window over a desktop picture's soft colors.
-    facts["scenic_wallpaper_set"] = set_scenic_wallpaper(out)
-    time.sleep(3.0)
-    save_settings(theme="light")
-    record("scenic-light", settings=True)
-    save_settings(theme="dark")
-    record("scenic-dark", settings=True)
-    (out / "results.json").write_text(json.dumps({"facts": facts, "runs": records}, indent=1),
-                                      encoding="utf-8")
+    try:
+        # A new profile opens on the welcome screen, which covers the window.
+        record("welcome-light", inactive=False, mail_first=False)
+        seed_local_account()
+        facts["settings_row_existed"] = save_settings(theme="light")
+        record("mail-light", settings=True, steps=[("enlarged", enlarged)])
+        # The app's theme against the system's, which stays light.
+        save_settings(theme="dark")
+        record("mail-dark", settings=True, steps=[("announced", settings_announced)])
+        # The system dark under a light app.
+        save_settings(theme="light")
+        set_system_light(False)
+        time.sleep(2.0)
+        record("system-dark-app-light", inactive=False)
+        set_system_light(True)
+        time.sleep(2.0)
+        # An app that follows the system, which changes under it.
+        save_settings(theme="system")
+        record("follow", inactive=False,
+               steps=[("system-dark", system_dark), ("system-light", system_light)])
+        set_system_light(True)
+        # The system's own title bar, over the app's tab bar.
+        save_settings(theme="light", windowFrame="system")
+        record("system-frame-light")
+        save_settings(theme="dark")
+        record("system-frame-dark", inactive=False)
+        # Without a bar at the window's top the material is Mica, not Mica Alt. The rail starts
+        # higher then, so nothing is clicked in it.
+        save_settings(theme="light", showTabs=False)
+        record("no-bar-light", mail_first=False)
+        save_settings(theme="dark")
+        record("no-bar-dark", mail_first=False)
+        save_settings(showTabs=True)
+        # A window made again after the app was hidden to the tray.
+        save_settings(theme="light", windowFrame="integrated", closeToTray=True, showTrayIcon=True)
+        record("tray-light", inactive=False, steps=[("shown-again", hidden_and_shown(exe))],
+               kill=True)
+        save_settings(theme="dark")
+        record("tray-dark", inactive=False, steps=[("shown-again", hidden_and_shown(exe))],
+               kill=True)
+        save_settings(theme="light", closeToTray=False, showTrayIcon=False)
+        # The other presenters.
+        record("gdi-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
+        record("gpu-light", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
+               wait_gpu=True)
+        save_settings(theme="dark")
+        record("gpu-dark", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
+               inactive=False, wait_gpu=True)
+        # The same window over a desktop picture's soft colors.
+        facts["scenic_wallpaper_set"] = set_scenic_wallpaper(out)
+        time.sleep(3.0)
+        save_settings(theme="light")
+        record("scenic-light", settings=True)
+        save_settings(theme="dark")
+        record("scenic-dark", settings=True)
+    finally:
+        (out / "results.json").write_text(
+            json.dumps({"facts": facts, "runs": records}, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

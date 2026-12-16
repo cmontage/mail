@@ -11,8 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        effects: [forced, default]
-    runs-on: windows-2025
+        include:
+          # Live materials, the colors Windows shows in their place, and a Windows that has
+          # no materials at all.
+          - { effects: forced, os: windows-2025 }
+          - { effects: default, os: windows-2025 }
+          - { effects: older, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
