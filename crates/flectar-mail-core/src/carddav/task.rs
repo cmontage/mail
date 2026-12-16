@@ -1,0 +1,250 @@
+//! Per-account CardDAV polling task.
+
+use super::{
+    http::{DavAuth, HttpTransport, Transport},
+    sync::sync_account,
+};
+use crate::{
+    accounts::credentials::{self, CredentialStoreHandle, Slot},
+    db::{Db, repo},
+    error::{CoreError, Result},
+    events::EventBus,
+    models::{CardDavKind, Provider},
+    net::proxy::Owner,
+    oauth::tokens::TokenProvider,
+};
+use tokio::sync::{mpsc, watch};
+
+const COLLECTION_REFRESH_SECS: i64 = 6 * 60 * 60;
+
+#[derive(Clone)]
+pub struct CardDavTaskHandle {
+    pub account_id: i64,
+    tx: mpsc::Sender<()>,
+    abort: tokio::task::AbortHandle,
+    cycles: watch::Receiver<Cycles>,
+}
+
+/// How many cycles a contacts task has started, and how many it finished.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Cycles {
+    started: u64,
+    finished: u64,
+}
+
+impl CardDavTaskHandle {
+    pub fn nudge(&self) {
+        let _ = self.tx.try_send(());
+    }
+
+    /// Nudge, and return once a cycle that started after the nudge has
+    /// finished, or the task has stopped.
+    pub async fn sync_now(&self) {
+        let mut cycles = self.cycles.clone();
+        // A cycle running now may have started before the caller asked:
+        // wait for the one after it.
+        let next = cycles.borrow_and_update().started + 1;
+        self.nudge();
+        let _ = cycles.wait_for(|cycles| cycles.finished >= next).await;
+    }
+
+    pub fn abort(&self) {
+        self.abort.abort();
+    }
+}
+
+pub fn spawn(
+    db: Db,
+    bus: EventBus,
+    credentials: CredentialStoreHandle,
+    tokens: TokenProvider,
+    account_id: i64,
+) -> CardDavTaskHandle {
+    let (tx, mut rx) = mpsc::channel(1);
+    let (cycles, seen) = watch::channel(Cycles::default());
+    let task = tokio::spawn(async move {
+        // Connection setup has just discovered collections, and persisted
+        // startup configurations are immediately usable. Refresh later
+        // without delaying the first contact sync behind another discovery.
+        let mut last_collection_refresh_ms = crate::models::now_ms();
+        loop {
+            let delay = crate::sync::engine::configured_sync_interval(&db).await;
+            let alive = tokio::select! { message = rx.recv() => message.is_some(), _ = tokio::time::sleep(delay) => true };
+            if !alive {
+                break;
+            }
+            while rx.try_recv().is_ok() {}
+            cycles.send_modify(|cycles| cycles.started += 1);
+            let refresh_collections = crate::models::now_ms() - last_collection_refresh_ms
+                >= COLLECTION_REFRESH_SECS * 1_000;
+            let result = run_cycle(
+                &db,
+                &bus,
+                credentials.clone(),
+                &tokens,
+                account_id,
+                refresh_collections,
+            )
+            .await;
+            if result.is_ok() && refresh_collections {
+                last_collection_refresh_ms = crate::models::now_ms();
+            }
+            let error = result.err().map(|error| match error {
+                CoreError::NeedsReauth => "needs_reauth".into(),
+                other => {
+                    tracing::warn!(account_id, %other, "CardDAV cycle failed");
+                    other.to_string()
+                }
+            });
+            let _ = db
+                .write(move |conn| repo::carddav::set_error(conn, account_id, error.as_deref()))
+                .await;
+            cycles.send_modify(|cycles| cycles.finished += 1);
+        }
+    });
+    CardDavTaskHandle {
+        account_id,
+        tx,
+        abort: task.abort_handle(),
+        cycles: seen,
+    }
+}
+
+/// A transport signed in for one cycle: an app password for a CardDAV
+/// server, or a fresh access token for Google Contacts.
+async fn sign_in(
+    config: &repo::carddav::CardDavConfig,
+    credentials: CredentialStoreHandle,
+    tokens: &TokenProvider,
+) -> Result<Box<dyn Transport>> {
+    let owner = Owner::Account(config.account_id);
+    let auth = match config.kind {
+        CardDavKind::Generic => DavAuth::Basic(
+            config.username.clone(),
+            credentials::load_async(credentials, config.account_id, Slot::CarddavPassword).await?,
+        ),
+        CardDavKind::Google => DavAuth::Bearer(
+            tokens
+                .access_token(config.account_id, Provider::Gmail)
+                .await?,
+        ),
+    };
+    // Google's refusals read the same whichever way the connection signs in.
+    Ok(if super::google::is_google(&config.base_url) {
+        Box::new(super::google::transport(owner, auth, &config.base_url)?)
+    } else {
+        Box::new(HttpTransport::new(owner, auth, &config.base_url)?)
+    })
+}
+
+async fn run_cycle(
+    db: &Db,
+    bus: &EventBus,
+    credentials: CredentialStoreHandle,
+    tokens: &TokenProvider,
+    account_id: i64,
+    refresh_collections: bool,
+) -> Result<()> {
+    let config = db
+        .read(move |conn| repo::carddav::get_config(conn, account_id))
+        .await?;
+    let Some(config) = config.filter(|config| config.enabled) else {
+        return Ok(());
+    };
+    let transport = sign_in(&config, credentials, tokens).await?;
+    if refresh_collections {
+        let discovered =
+            super::discovery::discover_for(config.kind, transport.as_ref(), &config.base_url)
+                .await?;
+        let books = discovered.addressbooks;
+        let refreshed = repo::carddav::CardDavConfig {
+            principal_url: discovered.principal_url,
+            home_set_url: discovered.home_set_url,
+            last_error: None,
+            ..config
+        };
+        db.write(move |conn| {
+            let tx = conn.transaction()?;
+            repo::carddav::save_discovery(&tx, &refreshed, &books)?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await?;
+    }
+    sync_account(db, bus, transport.as_ref(), account_id)
+        .await
+        .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::credentials::UnavailableCredentialStore;
+
+    fn handle() -> (CardDavTaskHandle, mpsc::Receiver<()>, watch::Sender<Cycles>) {
+        let (tx, rx) = mpsc::channel(1);
+        let (cycles, seen) = watch::channel(Cycles::default());
+        let handle = CardDavTaskHandle {
+            account_id: 1,
+            tx,
+            abort: tokio::spawn(async {}).abort_handle(),
+            cycles: seen,
+        };
+        (handle, rx, cycles)
+    }
+
+    /// A cycle running as the sync is asked for may have started before the
+    /// caller asked: the sync waits for the next.
+    #[tokio::test]
+    async fn a_sync_now_waits_for_a_cycle_that_starts_after_it() {
+        let (handle, mut nudges, cycles) = handle();
+        cycles.send_modify(|cycles| cycles.started += 1);
+        let mut sync = std::pin::pin!(handle.sync_now());
+        assert!(futures::poll!(sync.as_mut()).is_pending());
+        assert!(nudges.try_recv().is_ok(), "the task is nudged");
+
+        cycles.send_modify(|cycles| cycles.finished += 1);
+        assert!(futures::poll!(sync.as_mut()).is_pending());
+        cycles.send_modify(|cycles| cycles.started += 1);
+        assert!(futures::poll!(sync.as_mut()).is_pending());
+        cycles.send_modify(|cycles| cycles.finished += 1);
+        assert!(futures::poll!(sync.as_mut()).is_ready());
+    }
+
+    #[tokio::test]
+    async fn a_sync_now_ends_when_the_task_stops() {
+        let (handle, _nudges, cycles) = handle();
+        let mut sync = std::pin::pin!(handle.sync_now());
+        assert!(futures::poll!(sync.as_mut()).is_pending());
+        drop(cycles);
+        assert!(futures::poll!(sync.as_mut()).is_ready());
+    }
+
+    /// An account without an address book connection finishes its cycles at
+    /// once, and each sync waits for one of them.
+    #[tokio::test]
+    async fn the_task_counts_the_cycles_a_sync_now_waits_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("mail.db")).unwrap();
+        let credentials: CredentialStoreHandle = std::sync::Arc::new(UnavailableCredentialStore);
+        let tokens = TokenProvider::new(
+            credentials.clone(),
+            std::sync::Arc::new(crate::oauth::redirect::LoopbackRedirectBroker::default()),
+        );
+        let handle = spawn(db, EventBus::new(), credentials, tokens, 1);
+        let limit = std::time::Duration::from_secs(10);
+        tokio::time::timeout(limit, handle.sync_now())
+            .await
+            .unwrap();
+        tokio::time::timeout(limit, handle.sync_now())
+            .await
+            .unwrap();
+        assert_eq!(
+            *handle.cycles.borrow(),
+            Cycles {
+                started: 2,
+                finished: 2
+            }
+        );
+    }
+}

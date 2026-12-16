@@ -1,0 +1,672 @@
+# Design system
+
+Flectar Mail's controls are one system. A button, a text field, a select and a
+row of tabs share their sizes, corners, edges, type and focus ring, so they look
+like they belong together wherever they meet. The values follow
+[shadcn/ui](https://ui.shadcn.com) (its `new-york-v4` components), drawn with
+the app's own theme colors, so every preset and custom theme keeps working.
+
+The values live in `ui/design-system.slint`, the controls in `ui/components/`,
+and how each control is drawn in `ui/looks/` (see Looks). Views pick a control
+and a variant, never their own colors, corners or heights.
+[`design-system/gallery.slint`](design-system/gallery.slint) shows every control
+from the real components. Open it with
+`slint-viewer --project-root . docs/design-system/gallery.slint`, and set its
+`dark` property to see the dark theme.
+
+## Values
+
+| | Value | In `ui/design-system.slint` |
+| --- | --- | --- |
+| Small control | 32 px tall | `LayoutMetrics.small-control-height` |
+| Control | 36 px tall | `LayoutMetrics.medium-control-height` |
+| Large control | 40 px tall | `LayoutMetrics.control-height` |
+| Phone control | 44 px tall | `LayoutMetrics.touch-target` |
+| Corner base | 10 px, or 0, 5, 15 or 20 px from Settings' Corners | `LayoutMetrics.corner-base`, `LayoutMetrics.corners` |
+| Control corners | 8 px, four fifths of the base | `LayoutMetrics.corner-radius` |
+| Card and tab track corners | 10 px, the base | `LayoutMetrics.container-radius` |
+| Small corners, such as a menu row | 6 px, three fifths of the base | `LayoutMetrics.small-radius` |
+| Button label room | 12 px each side | `LayoutMetrics.button-padding` |
+| Field and select text room | 12 px each side | `LayoutMetrics.field-padding` |
+| Edge of a button | 1 px of the text color at 13%, white at 12% in dark mode | `AppTheme.control-edge` |
+| Edge of a field or select | 1 px `input-border` | `AppTheme.input-border` |
+| Face of a button | lit from above, a step darker under the pointer | `AppTheme.control-face-top`, `control-face-bottom`, `control-hover-top`, `control-hover-bottom` |
+| Neutral fills, faint to strong | the text color over the surface at 4.5%, 7.5% and 10.5% (5%, 8% and 11% in dark mode) | `AppTheme.fill-subtle`, `fill-hover`, `fill-pressed` |
+| Under the pointer: a row, a ghost button, the strip's buttons, and a tab track | `fill-hover` | `AppTheme.muted-control-bg` |
+| Toggle that is on, a selected list row | `fill-pressed` | `AppTheme.control-on`, `selected-row` |
+| Shadow under an outlined control | 1 px down, 2 px blur, 6% black, light theme only | `AppTheme.control-shadow` |
+| Shadow under a raised control, such as the chosen tab | 1 px down, 3 px blur, 12% black, light theme only | `AppTheme.raised-shadow` |
+| Shadow under a primary or destructive button | its own color at 28%, light theme only | `AppTheme.primary-shadow`, `destructive-shadow` |
+| A menu, and a select's list | the surface, a step lighter in dark mode, with a shadow of 16 px blur, 6 px down, in both themes | `AppTheme.popover-bg`, `popover-shadow` |
+| A menu's highlighted row | `fill-hover` over the menu's own color | `AppTheme.popover-hover` |
+| Destructive text, such as a menu's Move to trash | `destructive`, lighter in dark mode for 4.5:1 | `AppTheme.destructive-text` |
+| Keyboard focus ring | the edge turns `accent`, with a 3 px halo of it outside | `FocusRing`, `LayoutMetrics.focus-ring-width`, `AppTheme.focus-ring`, `focus-halo` |
+| Labels of buttons and tabs | 14 px at the default text size, medium weight | `TypeScale.body`, weight 500 |
+| Values in fields and selects | 14 px, regular weight | `TypeScale.body` |
+
+In the dark theme shadows don't read, so a control's border marks its edge on
+its own. A disabled control keeps its look at half opacity.
+
+The neutral fills come from one scale, so a hovered row, a hovered toolbar
+button and a tab track are the same gray everywhere. Being the text color over
+the surface, they follow every palette and both themes. Use them, or the names
+built on them, rather than a gray of a control's own.
+
+Every corner follows the corner base, so one value makes the whole app squarer
+or rounder, as shadcn derives its corners from one `--radius`. Settings'
+Corners picks it: Square, Small, Default, Large or Larger set the base to 0, 5,
+10, 15 or 20 px, and `src/corners.rs` applies the choice to every window. A
+corner that isn't one of the named values is the base times its share, such as
+`LayoutMetrics.corner-base * 1.2` for a 12 px corner at the default. Things
+round by nature stay round, such as avatars, a switch's track, a radio button,
+dots and progress bars, with `self.height / 2`. `scripts/check-design-corners.py`
+fails the build when any file has a corner written in fixed pixels.
+
+## Controls
+
+**Button** (`button.slint`) is outlined by default, for most actions, with a
+face lit from above. `primary` fills it with the brand color for the main action
+of a view or a form, such as New email, New event or Save. Each view or form has
+one primary button at most. `destructive` is for removing something, and
+`selected` marks a toggle that is on, such as Bold, or the chosen one of a few
+options, which looks pushed in. A button is 36 px tall, 32 px in a dense row and
+44 px on a phone. Give it room for its whole label with
+`min-width: max(64px, self.content-width)`.
+
+**Icon button** (`controls.slint`) is ghost by default, with no fill until the
+pointer is on it, for toolbar actions such as Previous and Next. `primary` fills
+it, as for the floating New email button. Every icon button has a tooltip.
+It is a 36 px square, as tall as a control (`LayoutMetrics.desktop-icon-button-size`,
+shadcn's `icon` size), so a toolbar's buttons and fields share one height, and
+44 px on a phone. In a dense row, such as a mail row's quick actions, it is a
+32 px square with a 16 px icon (`LayoutMetrics.small-icon-size`).
+
+**Tabs** (`tabs.slint`) switch between views or sections, such as Week, Month
+and Agenda, or the sections of an account's settings. The chosen tab is raised
+on a muted track. When the labels don't fit side by side, the tabs stack, unless
+`stack-when-narrow` is off for a short set that always fits. Actions stay
+outside the tabs. Today moves whichever view is shown to today, so it's a button
+beside them. The arrow keys move to the next or previous tab and choose it, and
+Home and End go to the first and last, as the
+[WAI-ARIA tabs pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) has it.
+
+**Select** (`select.slint`) chooses one value from a list. It looks like a text
+field with a chevron, and its list looks like the app's menus. The keys follow
+the
+[WAI-ARIA select-only combobox](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/).
+Down, Alt+Down, Return and Space open the list on the chosen value, Up and Home
+on the first value, and End on the last. In the list the arrows, Home, End,
+Page Up and Page Down move, Return, Space and Alt+Up choose, Tab chooses and
+moves on, and Escape closes the list and keeps the value. The value changes only
+when one is chosen, so moving through the list or scrolling over it never saves
+anything. Finding a value by typing its first letters isn't there yet.
+
+**Text field** (`LineEdit` in `controls.slint`) and **text area** (`TextEdit`
+in `controls.slint`) take typed text. A text area is at least 80 px tall.
+
+**Address field** (`AddressField` in `controls.slint`) takes email addresses
+separated by commas, such as an event's attendees. It looks like a text field
+and wraps the addresses onto more lines as they grow, up to five, then scrolls
+to the caret, as the composer's recipient rows do. Return doesn't start a new
+line.
+
+**Date field** (`DateField` in `date-field.slint`) takes a date. It shows the
+date with its weekday in the UI language's words, and reads it back typed the
+way that language writes dates, year first as ISO 8601 has it, or with a
+month's name. A date typed without its year is the one nearest the field's.
+Its calendar button opens a picker under the field, or in the middle of the
+screen on a phone, with 44 px days. The picker always shows six weeks, so it
+keeps its height, from the first day of the week in
+`DateTimeFields.first-weekday`. It rings today and fills the date chosen, and
+its heading opens the months of the year. The keys follow the
+[WAI-ARIA date picker](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/).
+Down and Alt+Down open it on the field's date, or on today when the text isn't
+a date. In it the arrows move by a day and a week, Home and End go to the
+week's ends, Page Up and Page Down move by a month and with Shift by a year,
+Return and Space choose, and Escape closes it. `earliest` and `latest` limit
+the dates it takes.
+
+**Time field** (`TimeField` in `time-field.slint`) takes a time on the user's
+clock, 12 or 24 hours as Settings has it. It can be typed in, as in the
+[WAI-ARIA editable combobox](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-autocomplete-none/),
+and Down, Alt+Down or its chevron open a list of times 15 minutes apart
+(`step`), in the style of the app's menus, on the time nearest the field's.
+The list keeps the select's keys.
+
+Both read typed text when they lose the focus, on Return and before their
+picker or list opens. Text they can't read stays for correction, the field is
+marked, and `error` says what to type, such as "Enter a date such as Tue, Dec
+8, 2026", for the form to show under the field. A form calls `commit()` before
+it saves and moves to a field that returns false. `form-error` marks a field
+with what the form finds wrong, such as an end before the start. The app gives
+them the UI language's formats, today and the picker's days through the
+`DateTimeFields` global, in `src/date_fields_ui.rs`.
+
+**Search fields** are text fields with `filled`: a soft `fill-subtle` with no
+edge at rest, which becomes an outlined field while it has the focus, as the
+search fields of macOS, Android and GNOME do. The list's search is 36 px, as
+tall as the icon buttons beside it, with the filter button inside it; a
+sidebar's is 32 px. A toolbar's 40 px row centers them. They are `clearable`:
+while there is text, a clear button as tall as the field sits at its end,
+before the filter, and Escape clears too. Clearing puts the caret in the field,
+and the button is not a Tab stop, as in the search fields of Windows, macOS
+and GNOME. An empty field passes Escape on to the page, such as to close
+Settings.
+
+**Menu** (`PopupMenu` in `popup-menu.slint`) is the app's one menu, for a
+button's menu and a right-click menu alike. The app draws it, so it looks the
+same on every platform. It follows shadcn's DropdownMenu: 4 px inside a 1 px
+edge with the control corners, 32 px rows (44 px on a phone) with small
+corners, 14 px titles, checks and icons in a 16 px column before the titles,
+a line between groups, and destructive entries in red.
+
+- Its entries are data, `PopupMenuEntry`. An entry that only applies
+  sometimes is `hidden`, so one list covers every case. A line separates two
+  shown entries whose `group` differs. `model` and `model-titles` add entries
+  from a model after the fixed ones, and `trailing` comes after them.
+- A submenu is a page. An entry with a `submenu` opens the entries whose
+  `parent` names it, in place of the menu and under a Back row, as phone menus
+  show them.
+- Put the menu outside a layout. A button opens it with `open-below`, a button
+  at the bottom of the window, such as a phone's floating button, with
+  `open-above`, and a right click with `open-at`. It opens above its button
+  when there's no room below, from the height each window keeps in
+  `PopupMenuSpace`.
+- The keys follow the
+  [WAI-ARIA menu pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/).
+  The arrows move and wrap around, Home and End go to the ends, Return and
+  Space choose, Right opens a page and Left goes back, and Escape and Tab
+  close it. Opened from the keyboard, it highlights its first entry. A
+  disabled entry can be highlighted but not chosen.
+
+**Badge** (`badge.slint`) shows a short status or count beside what it
+describes, such as a folder's unread count, This device or Paid. As
+shadcn's Badge, it has the control corners and 12 px medium text, and it's
+20 px tall. `neutral` is a count or a plain fact, `accent` what's current or
+new, `solid` a strong label such as a calendar's provider, and `destructive` a
+problem. The accent tint is see-through, so a selected row's count still
+shows.
+
+**Switch** turns a setting on or off at once. **Checkbox** (`CheckBox`, with its
+label) is for a form saved with a button, `SelectionCheckBox` chooses items in a
+list, and **radio buttons** choose one of a few options shown together.
+Checkboxes and radio buttons draw their edge in `AppTheme.secondary`, which is
+darker than `input-border`, so they keep the 3:1 contrast WCAG asks of a
+control's edge.
+
+**Settings rows** (`settings-components.slint`) put a select or a switch on
+their title's line, with a description under it.
+
+## Sidebars
+
+Mail, Calendar, Files, Contacts and Settings build their sidebars from the
+same parts, in `sidebar-row.slint` and `sidebar-controls.slint`, with the
+measures in `SidebarStyle`. Every sidebar has the same background.
+
+- The top holds the workspace's primary button, such as New email, and
+  `SidebarSearch` when the sidebar can be searched. Settings has no primary
+  button, so its search is at the top.
+- `SidebarGroupLabel` names a group in 11 px small capitals in the secondary
+  text color: ALL ACCOUNTS for the rows that span every account, ACCOUNTS above
+  the accounts, MY CALENDARS and SETTINGS. It keeps 12 px above it after
+  another group and 12 px between its text and the first row, so it reads as
+  part of the rows below. An action that adds to the group, such as the + that
+  adds an account, sits at the end of its label.
+- A row (`SidebarItem`, or `SidebarRowSurface` for rows without a folder's menu)
+  is 32 px tall, with 2 px between rows, and 44 px in a phone's drawer. Its
+  18 px icon sits after a 22 px gutter, which holds a folder's disclosure arrow,
+  and its label starts 30 px after that. A count sits in a badge at the end.
+  Hover is a neutral fill, and the one selected row takes the soft accent and a
+  semibold label. Rows inside another row, such as subfolders or a storage's
+  spaces, indent by 16 px.
+- An account heads its rows with its picture or initials, its name and its
+  address (`SidebarSectionHeader`, or `SidebarAccountHeading` where the rows
+  don't fold).
+- Icons take their own color, such as yellow for Starred, unless Settings'
+  "Monochrome sidebar icons" is on. Then they are muted, and the selected row's
+  icon takes the accent. `SidebarStyle.icon-color` applies that rule. A
+  calendar's color shows in its checkbox in both modes, since it's the key to
+  the calendar's events.
+- Rows end where the primary button ends. A list reaches into the sidebar's
+  12 px margin, so its scroll bar, which Slint draws over a list's edge, sits
+  there instead of over the rows' counts.
+- Actions that aren't places, such as Files' Sharing activity and Transfers,
+  sit in a foot under a divider. A storage shows how full it is there, with a
+  bar and its sizes.
+
+## On phones
+
+- Controls are 44 px tall, and a row of buttons stacks into full-width buttons
+  whose labels wrap rather than get cut.
+- Tabs stack when their labels don't fit.
+- Each workspace's create action, such as New email, is the floating button in
+  the bottom corner.
+
+## Looks
+
+A control is in two parts. The control, in `ui/components/`, is what views use:
+its properties, its size, its keys and pointer, its focus and its place in the
+accessibility tree. Its face, in the look's folder, is how it looks in each
+state: the fill, the edge, the shadow, the text and the icon. The control hands
+the face its content and its state and leaves the drawing to it, so how a
+control behaves is written once, whatever it looks like.
+
+A look is a folder in `ui/looks`, and `ui/looks/flectar` is Flectar Mail's
+own. It holds what differs from one look to the next:
+
+| In the look's folder | What it gives | The app takes it from |
+| --- | --- | --- |
+| `tokens.slint` | `LayoutMetrics`, `AppTheme` and `TypeScale`: the sizes, the colors and the sizes of text. Then the measures of each area of the app, such as `SidebarMetrics` and `MailListMetrics`, and `ControlMetrics` for what holds for every control | `ui/design-system.slint` and `ui/typography.slint` |
+| `font.slint` | `Typeface`, the font every window is set in | `ui/typeface.slint`, which only a window imports |
+| A file for each face | The faces below | `ui/look.slint` |
+| A file for each part | The parts below | `ui/look-parts.slint` |
+| `icons.slint` | `Icons`, the icons by role | `ui/look.slint` |
+| `host.slint` | What the Rust code sets in this look while the app runs. The Apple-style look gives it its icons, and the Windows-style look the material of its window's ground | `ui/look-host.slint`, which `ui/app.slint` exports |
+
+Those six files of `ui/` hand the look on. Controls and views import from
+them, never from a look's folder.
+
+### One look in a build
+
+The app reaches its look as the Slint library `look`, and a build has exactly
+one. `slint-project.json`, beside `Cargo.toml`, names Flectar Mail's own, and
+`build.rs` compiles that project. Building with the Cargo feature of another
+look, such as `look-windows`, names that look's folder instead, and asking for
+two looks fails the build.
+
+A build with two looks to switch between was measured and turned down. A
+second face that waits behind a condition costs every button about 650 bytes
+and 14 allocations in the default look, and more once sizes depend on the look
+too. With one look in a build, the code Slint generates for the default look
+is the same, byte for byte, as if no other look existed.
+`scripts/compare-generated-ui.py` shows that for a change.
+
+The tools need to be told the look as well:
+
+- `slint-viewer .` and `slint-compiler .` read the project file. Given a
+  single file, they read it with `--project-root .`. An editor's Slint
+  extension finds it by itself, for any file of the repository.
+- `-L look=ui/looks/windows` shows another look, and wins over the project
+  file.
+- A `slint!` test reads no project file, so one that draws the app's UI names
+  the look under its edition: `#[library_path(look) = "ui/looks/flectar"]`.
+
+What differs between looks in a view is said in one of five ways, each free
+for the default look:
+
+- A value in the look's `tokens.slint`. The measures of one area of the app
+  are a global of their own there, `SidebarMetrics` or `MailListMetrics`, and
+  a view reads `SidebarMetrics.row-height` where it had a number. Slint folds
+  such a global away, so the build holds the number as before.
+- A choice between two values by such a value,
+  `SidebarMetrics.group-labels-in-capitals ? @tr("ACCOUNTS") : @tr("Accounts")`,
+  or such a value joined to the condition an element already has. Slint keeps
+  the side this look takes, and the other look's text never reaches the build
+  or its translations.
+- A face or a surface that stands where an element stood.
+- A part, which stands where a control stood (see below).
+- A slot, which stands around what a view already has (see below).
+
+A value for a view goes in its area's global, never in `LayoutMetrics` or
+`AppTheme`. The Rust code reads those two, so Slint keeps each of their
+members in every build.
+
+A view never gains an element behind a look's condition, since Slint keeps
+part of it in every build. Nor does it place a component of the look that has
+nothing in it and only draws: Slint keeps that one too, as a component of its
+own. Where one look leaves out an element that has no condition of its own, it
+gives it no height and no text. Where one look adds something of its own, a
+title over a list or a button beside it, the view puts a slot around what it
+has and the look draws the rest.
+
+| | From `ui/look.slint` |
+| --- | --- |
+| `Button` | `ButtonFace` |
+| `IconButton` and the buttons built on it | `IconButtonFace` |
+| `LineEdit`, `TextEdit`, `AddressField`, and through them the date and time fields | `FieldFace` |
+| `Select` | `SelectFace`, and `SelectOptionFace` for a value in its list |
+| `Tabs` | `TabTrackFace` for the track and `TabFace` for each tab |
+| `Switch`, `CheckBox`, `SelectionCheckBox`, `RadioButton` | `SwitchFace`, `CheckBoxFace`, `SelectionCheckBoxFace`, `RadioButtonFace` |
+| `TextLink`, `Badge` | `TextLinkFace`, `BadgeFace` |
+| A sidebar row | `SidebarRowFace` |
+| Keyboard focus | `FocusRing` |
+| A menu, a select's list, the date and time pickers | `PopoverSurface` |
+| A card of settings | `CardSurface` |
+| A row of the message list | `ListRowSurface` |
+| A workspace's sidebar | `SidebarSurface` |
+| What a workspace stands on | `PageSurface` |
+| The bar at the window's top, with the tabs or without | `TabStripSurface` |
+| The navigation at the bottom of a phone | `CompactNavSurface` for the bar and `CompactNavItemFace` for each destination |
+| Icons | `Icons` |
+
+A face takes its control's content, such as `text` and `icon`, and its state:
+`enabled`, `hovered`, `pressed`, `focus-visible`, and `checked`, `selected`,
+`current` or `open` where the control has them. It takes every state its
+control has, even one it draws nothing for, since Slint drops an input that
+nothing reads. It tells the control how much room its content needs, as
+`content-width` and `content-height`, and the control sizes itself from that.
+A size or an inset that is the look's to choose, such as a switch's
+`natural-width` or a field's `text-inset`, is an `out` property of the face
+with a plain value, which Slint folds into the control.
+A face only draws: it has no touch area, no focus and nothing for the
+accessibility tree.
+
+A control places `FocusRing` around itself for keyboard focus. A look whose
+faces draw the focus in their own shape, a pill or a circle, says so with
+`ControlMetrics.faces-draw-focus`, and `Button`, `IconButton` and `Select`
+then leave the ring out.
+
+Where each use of a control can bring its own colors, such as an icon button's
+hover fill or a sidebar's selected row, the control works out the color for the
+state it's in and hands the face that one `fill`.
+
+A part is what a look puts together in its own way out of the app's controls.
+A view names the part where it would name the control, and the look says what
+stands there. In the default look each part is the control itself under the
+part's name, `export { IconButton as RailButton }`, which Slint builds exactly
+as it builds the control. Another look may wrap the control or draw something
+else that takes the same properties.
+
+| | From `ui/look-parts.slint` | In the default look |
+| --- | --- | --- |
+| A destination in the desktop rail | `RailButton` | `IconButton` |
+| A sidebar row's unread count | `SidebarCount` | `Badge` |
+| The switch at the end of a Settings row | `SettingsSwitch` | `Switch` |
+| The mail sidebar's main action | `SidebarAction` | `Button` |
+| The active tab of the tab strip | `ActiveTab` | `ActiveTabShape`, the strip's own shape in `ui/components/tab-shape.slint` |
+
+A surface is a face that takes contents. Use `CardSurface` for a card and
+`PopoverSurface` for what floats over the window, in place of a `Rectangle`
+with an edge and corners of its own. A row of the message list stands on
+`ListRowSurface`, where a look that rules its lists draws the line between two
+rows.
+
+Three surfaces carry the window's panes: a workspace's sidebar stands on
+`SidebarSurface`, the workspace on `PageSurface` and the bar at the window's
+top on `TabStripSurface`. Each is the base of a shared component's root, as in
+`WorkspaceFrame inherits PageSurface`, which Slint builds as it built the
+`Rectangle` that was there. A look draws on them how its panes meet: the
+Windows-style look the edge and the corner of the layer its content is on, the
+Apple-style look the panel its sidebar floats in.
+
+The navigation at the bottom of a phone is built the same way.
+`CompactNavSurface` is the base of the bar's root and places the destinations,
+which are its children. `CompactNavItemFace` is the base of each destination's
+root, which adds the touch area and what the accessibility tree hears. A bar
+may run across the window or float over the open view, and
+`RailMetrics.compact-bar-floats` says which a look has. Where it is false, a
+view's list, the fade at its end and its floating button end above the bar and
+follow it as it slides away. Where it is true, the list runs on under the bar
+to the window's edge and the button stays in the corner, at the bar's end. The
+window tells the surface what such a bar has to know of the open view: whether
+its floating button stands there (`action-beside`), and whether it keeps
+something of its own above the bar, so that nothing scrolls under it
+(`grounded`). `ControlMetrics.floating-button-size` is that button's size.
+
+A slot is where a look may add to a view. The view puts the slot around what
+it already shows there, and hands it what the look might show and do: a
+title, a count, a callback for a button. In the default look a slot is an
+empty `Rectangle` with `@children`, which Slint removes from the build with
+everything handed to it, so the view is built as if the slot weren't there.
+Another look's slot is a real element: it gives the view's content a box of
+its own and draws around it, above it or over it. These keep a slot free:
+
+- It inherits `Rectangle` and sets none of its properties in the default
+  look.
+- It is never placed straight into a layout, and the view gives it no `x`,
+  `y` or `z`. It goes around the layout as a whole, or around a child of a
+  plain element. Slint keeps a `Rectangle` it would otherwise remove when a
+  layout places it.
+- A `PopupWindow` stays beside it, not inside.
+- A text it shows comes from the view, so every look shares the translations.
+
+Adding a slot changes the default look's generated code in one way only: the
+running numbers in the names of that view's elements move up by one, and
+`scripts/compare-generated-ui.py` finds nothing that a component keeps to
+differ.
+
+| | From `ui/look-parts.slint` | Goes around | The Apple-style look draws |
+| --- | --- | --- | --- |
+| The head of a list | `ListHeadSlot` | The message list's toolbar | The list's name and what its filter leaves out, with the sidebar's button and the new email's as round buttons beside them |
+| The destinations | `SwitcherSlot` | The workspaces, in `ui/app.slint` | The rail's destinations as one capsule in the head of the sidebar's panel, and as a column of round buttons at the window's edge while no sidebar shows |
+
+The Windows-style look draws something in the second one too: the edge of the
+layer the workspaces are on, which lies in the rail's last pixels.
+
+A button in a slot is one of the app's own. A look's file sets nothing for the
+accessibility tree, so the view hands the slot each button's name and state,
+and the slot gives them to `SlotToolbarButton` or `SlotDestinationButton`
+(`ui/components/controls.slint`), which say them as every button does.
+
+Views name an icon by its role, `Icons.archive` or `Icons.archive-filled`, and
+the look says which drawing that is. The default look's list,
+`ui/looks/flectar/icons.slint`, comes from the files in `ui/icons/lucide`.
+
+Another look's list comes from its own set of drawings under the same file
+names, `ui/icons/fluent` for the Windows-style look and `ui/icons/material`
+for the Material-style look. Where that set has no filled drawing for a role,
+the role shows its outline. The Apple-style look draws the default set in one
+weight: a filled role shows its outline where the set has one. `ONE_WEIGHT` in
+`scripts/check-looks.py` names such a look and the roles that stay filled in
+it, the star, the bell and the full screen, where being filled is how the icon
+says that something is on.
+
+Four roles are the destinations as the navigation at the bottom of a phone
+shows them, `Icons.nav-mail` and its like. Each is the filled drawing of its
+destination in every look, also in one that keeps one weight: iOS fills the
+glyphs of a tab bar, the open tab's and the others' alike, and the Apple-style
+look shows them so. The other looks show a destination's outline until it is
+the open one. `NAV_GLYPHS` in `scripts/check-looks.py` names these roles.
+
+On macOS and iOS the Apple-style look's icons are the system's own SF Symbols.
+Apple licenses those to an app for the system it runs on, so the build holds
+none of them, and the system draws each one while the app runs.
+`ui/looks/apple/symbols.tsv` names the symbol of each role and the SF Symbols
+release that added it. A symbol newer than the oldest systems the app runs on
+names an older one after it, which those systems show. The look's `Icons` are
+inputs, which its `host.slint` hands the Rust code, and `src/look/apple.rs`
+sets each one, in every window that opens, to an image the system draws at
+exactly the pixels the icon takes (`src/platform/system_symbols`). Slint asks
+such an image for its pixels as it asks an SVG, at the size it shows, so a
+symbol is as sharp as the system's own at every scale, and takes the color of
+its text as a drawing does. What shows is always the system's drawing at its
+own size, from a whole pixel: a symbol drawn into a rectangle of another size
+has softer lines, and on iOS it does not land where it was sent. A symbol's
+point size is four fifths of its icon's box, so the icons of a row share one
+weight of line. A symbol's own box holds room around its ink and may be wider
+than the icon's: only where its ink would leave the icon's box is it the
+system's symbol at a smaller point size. UIKit makes an image for a screen of
+some number of pixels to the point, so the app names one, which is what its
+bitmap has, and gets pixel for pixel what UIKit shows on a screen. Nothing is
+asked of the system as a window opens: an image finds its symbol the first time
+it is drawn, and keeps what it drew. The system has a second drawing of a few
+symbols for its dark appearance, the printer and the half-filled circle among
+them. A Mac chooses between the two as it draws and iOS as it makes the image.
+Since an image keeps what it drew, the app has every symbol drawn as under the
+light appearance, whichever is current, and those few show their light drawing
+in the dark theme too. The look's own drawings are its icons on other systems.
+`scripts/check-looks.py` checks the table against the roles and the releases,
+and its `--fix` writes `src/look/apple/roles.rs` from it. Whether a name is a
+symbol only an Apple system can say, and an icon whose name the system doesn't
+know shows nothing, so CI's macOS job asks the system for every name in the
+table with `scripts/check-system-symbols.swift`.
+
+`scripts/check-looks.py` fails the build when a file names an icon's file or
+imports from a look instead of from the six files that hand it on, when a
+face handles input, when another look lacks a file, a face, a value, an input
+or an icon that the default one has, and when a `slint!` test draws the app's
+UI without naming the look. Its `--fix` writes each look's list of icons and
+turns each icon named by file into its role.
+
+### Choosing a look
+
+A look with faces of its own is built in, one to a build (see One look in a
+build). A look that keeps the build's faces and changes only values they
+already read while the app runs, the theme, the corners and the sidebar icons,
+costs nothing to switch to, so it can be chosen in the app.
+
+**Look** in Settings picks such a look where the system offers one, and each
+device keeps its choice. `LookSettings.name` in `ui/design-system.slint` is the
+one that shows.
+
+Omarchy's is the first. `src/look.rs` reads the colors of the theme Omarchy
+shows and sets them as the custom palette of the theme's mode, with square
+corners and sidebar icons of one color, and sets them again when Omarchy
+changes its theme. The saved theme, corners and icon style stay as they are,
+so they show again with the default look and on the user's other devices.
+While such a look shows, `LookSettings.follows-system-theme` is true and
+Settings leaves those three out.
+
+The Windows-style look, `ui/looks/windows`, is built in with the Cargo feature
+`look-windows`. Its measures, colors and states are WinUI's, each named in a
+comment by the WinUI resource it is. Its accent is the one chosen in the
+system, which Slint gives as `Palette.accent-background`, its corners are
+WinUI's and its sidebar icons are of one color, so its
+`SettingsMetrics.offers-palette` is false and Settings leaves the palette, the
+corners and the icon style out here too, and keeps the choice of light or
+dark. Its font is Windows' own, which the app can't carry with it: `font.slint`
+names Segoe UI Variable, and a system without it shows its own interface font.
+
+The window's own ground, under the rail and the tab strip, is the material
+Windows draws behind a window that stays open: Mica, and Mica Alt under a tab
+strip, the base Microsoft gives an app with tabs in its title bar. The look's
+`WindowMaterial`, which its `host.slint` hands the Rust code, names the one.
+`src/look/windows.rs` asks Windows for it as the main window is created
+(`src/platform/system_material.rs`) and says while the window shows it, and
+the ground is clear then (`RailMetrics.ground`). Windows draws the material
+where a window's pixels are clear, with the desktop's picture in it while the
+window is the active one. It shows a plain color in its place in the other
+windows, on a device that saves energy and where the user turned transparency
+off, so the app has no setting for any of that. Windows draws the material
+light or dark by the window's dark mode, which is the system's, so a window
+with the material gets the app's own, which `WindowMaterial` names too.
+
+The material takes Windows 11 from its 2022 update on, outside a contrast
+theme, in which Windows draws one dark color in its place whatever the app's
+theme is. It also takes a window that presents its frames with their alpha,
+which a patch gives the software renderer for a window whose ground is clear
+as the window is made (`patches/slint-winit`). So the ground is clear before
+the main window is made wherever Windows will draw the material, and the
+window says afterwards whether it shows it. Where it doesn't, on another
+system too, the ground is the material's own color and the window is
+presented as in any other build. The composer's and a conversation's windows
+keep that color.
+
+The content stands on a layer over the ground, as in a WinUI navigation view.
+The layer's edge lies around it, on the window: the line along its top in the
+tab strip's last pixels (`TabStripSurface`), and the line down its side with
+the corner between them in the rail's (`SwitcherSlot`). `PageSurface` rounds
+the layer's own corner inside that edge, so the ground shows around it. The
+rail and the strip then have no line of their own (`RailMetrics.divider`,
+`TabStripMetrics.border-width`). A message is read on a card of the paper's
+color (`ReaderMetrics.paper-card`), the list of Settings' pages stands on the
+page (`SettingsMetrics.sidebar-on-page`) and a chip's name is of regular
+weight (`MailListMetrics.chip-weight`).
+
+The Material-style look, `ui/looks/material`, is built in with the Cargo
+feature `look-material`. Its measures, colors and states are Material 3's,
+each named in a comment by the token it is. Its colors are Material 3's
+baseline scheme, light and dark, and don't follow the system's accent: on
+Android, Slint gives the accent of the app's own theme, not the colors Android
+takes from the wallpaper. Its shapes and its icons of one color are Material's
+too, so Settings leaves the palette, the corners and the icon style out here
+as well. Its font is the app's own. A destination in its rail shows its name
+under the icon and the floating button its name beside it, each from the
+`label` an `IconButton` hands its face. An icon that only decorates is the
+plain symbol, and the filled one marks what is chosen or switched on
+(`ui/icons/material/README.md`).
+
+The Apple-style look, `ui/looks/apple`, is built in with the Cargo feature
+`look-apple`. Its measures are a Mac's and its colors the system colors Apple
+publishes, light and dark. Its accent is the one chosen in the system: the
+look turns its blue by as much as that accent is from the system's blue, so
+the tint keeps the lightness the controls were drawn for. Its corners and its
+icons of one color are its own, so Settings leaves the palette, the corners
+and the icon style out here as well. `font.slint` names no font, and the app
+is set in the system's own. On a phone its text follows the system's size as
+in every look. The chosen row of Settings, and of the message list where a
+pointer is used, is filled with the accent under white text
+(`accent-selection` in `SettingsMetrics` and `MailListMetrics`, and
+`on-accent` on `SidebarRowFace`), and so is the row under the pointer in a
+menu (`ControlMetrics.accent-menu-highlight`). The mail sidebar's chosen row
+stays gray, as a Mac's source list is. A hairline parts the rows of the
+message list, chips are capsules without an edge, the cards of Settings are
+boxes on a white page (`SettingsMetrics.boxed-cards`), and the active tab is
+a box that stands in the bar.
+
+Where a pointer is used, a workspace's sidebar is a panel that floats on the
+window (`SidebarMetrics.floating`, which `SidebarSurface` draws), and the
+destinations are a capsule in the panel's head in place of the rail
+(`RailMetrics.in-switcher`, `SwitcherSlot`). With tabs off the window has no
+bar across its top (`TabStripMetrics.bar-for-controls`): the window's buttons
+stand in the panel's head, in a row of the look's height
+(`TabStripMetrics.controls-row`, which `WindowChrome.band-height` hands the
+Rust code that places a Mac's buttons), and the capsule comes after them. Under
+them "All accounts" is a pop-up button with a quiet fill
+(`ProfilePillMetrics.plain-all-in-sidebar`), and words in the bar with the
+tabs. While no sidebar shows, the column of destinations starts under that row.
+With tabs on, the bar that holds them is the window's. The message list has its
+name over it, with the sidebar's button and the new email's beside it
+(`MailListMetrics.titled-head`, `ListHeadSlot`), so the sidebar's own button
+for a new email folds away (`SidebarAction`). The buttons over a message stand
+in capsules of glass on the message's own ground
+(`ReaderMetrics.plain-canvas`). The glass is drawn by the look, in
+`glass.slint`: a fill, a hairline, a rim and a shadow. It isn't the system's
+material, and nothing behind it is blurred or bent.
+
+On a phone the destinations are a capsule of that glass, which floats over the
+open view at the bottom of the window (`CompactNavSurface`). Each shows its
+filled glyph, as a tab bar's are. The open one has the accent and lies on a
+capsule of its own inside it, and the others are the color of the text. The
+view's floating button is a round one of the same glass at the capsule's end,
+as tall as the capsule (`IconButtonFace`). The capsule stops short of it, and
+takes the window's width where a view has no such button. A list runs on under
+both. The files view keeps the line about its list above the capsule and its
+button over that line, so the capsule stands on the content's color there. A
+phone's layout keeps its toolbars and the raised ground under a message.
+
+### Keeping a face free
+
+Slint builds a face into its control, so the code it generates for a control
+and its face is the same as for a control that draws itself. These rules keep
+it so. Each came from comparing the generated code, which
+`scripts/compare-generated-ui.py` does for a change.
+
+- A face's root carries the shadow, the opacity and the animated colors that a
+  control's root can't (see Don't). One of those on its root is also what makes
+  Slint build a face into its control. A face without any fills its control by
+  percentage, `width: 100%` and `height: 100%`, which does the same, as
+  `BadgeFace` and `RadioButtonFace` do.
+- The control binds each input plainly, `enabled: root.enabled`. A two-way
+  binding keeps a property in every control that would otherwise fold away.
+  The exception is a text that the accessibility tree also reads,
+  `text <=> root.text` in `Button`.
+- A face writes a color as conditions on one input at a time,
+  `root.flat ? … : root.outlined ? … : …`, which fold away in a control whose
+  variant is fixed.
+- A control that is only its drawn surface and a touch area inherits the face
+  instead of holding it, as a tab does. A surface replaces the `Rectangle` it
+  stands for and takes that one's children.
+- Whether a size is best told as a property or as a function differs by
+  control. Compare the generated code after adding one.
+
+## Don't
+
+- Don't use the `ComboBox`, `TextEdit`, `CheckBox`, `DatePickerPopup` or
+  `TimePickerPopup` of Slint's `std-widgets` for a control people see. They
+  draw themselves in Slint's style, not the app's, and the pickers are partly
+  in English and start the week on Sunday. Use the date and time fields.
+  Layouts such as `VerticalBox`, and `ScrollView` and `ListView`, are fine.
+- Don't use Slint's `ContextMenuArea` or `Menu`. Windows and macOS draw
+  them natively, so they don't look like the app, and they don't scroll. The
+  system tray's menu is the one the system draws.
+- Don't give a view its own colors, corners or control heights. Add a value to
+  `ui/design-system.slint` when a control needs one.
+- Don't put a shadow, an opacity, `visible` or an animated color on the root
+  of a control. Slint then copies the whole control into each place it's used,
+  which grew the generated UI by a quarter and ran the release build out of
+  memory. The control's face carries them instead (see Looks), as for `Button`,
+  `LineEdit` and the others, so Slint builds the control once.
+- Don't draw a control in its own file, name an icon by its file, or draw a
+  card or a menu's box by hand. The look has a face, a role or a surface for
+  each (see Looks).
