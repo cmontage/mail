@@ -1,0 +1,61 @@
+name: Probe the Windows look's material
+on:
+  push:
+    branches: [tmp/probe-mica-shots]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    name: Photographs (${{ matrix.effects }})
+    strategy:
+      fail-fast: false
+      matrix:
+        effects: [forced, default]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Fetch the build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $kind, $from, $what = (Get-Content source.txt -TotalCount 1).Split(' ')
+          New-Item -ItemType Directory -Force fetched, app | Out-Null
+          if ($kind -eq 'release') {
+            gh release download $from --repo $env:GITHUB_REPOSITORY --pattern $what --dir fetched
+          } else {
+            gh run download $from --repo $env:GITHUB_REPOSITORY --name $what --dir fetched
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'The build could not be fetched' }
+          $zip = Get-ChildItem fetched -Filter *.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath app
+          Get-ChildItem app | Format-Table Name, Length
+      # DWM shows its materials as plain colors on a machine without a graphics card. This
+      # undocumented switch asks it for the effects anyway.
+      - name: Ask DWM for its effects without a graphics card
+        if: matrix.effects == 'forced'
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' -Name ForceEffectMode -Value 2 -Type DWord
+          Stop-Process -Name dwm -Force
+          Start-Sleep -Seconds 10
+          Get-Process dwm | Select-Object Id, StartTime | Format-Table
+      - name: Photograph the app
+        shell: pwsh
+        run: |
+          python -m pip install --quiet numpy pillow
+          python capture_app.py out app/flectar-mail.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: shots-${{ matrix.effects }}
+          path: out
