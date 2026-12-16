@@ -51,28 +51,12 @@ dwmapi.DwmIsCompositionEnabled.argtypes = [ctypes.POINTER(wintypes.BOOL)]
 
 PERSONALIZE = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 VARIANTS = [
-    # Without a redirection bitmap: only what the swap chain shows stands over the backdrop.
-    ("bare-mica-light", ["--no-redirection", "--backdrop", "mica"]),
-    ("bare-mica-dark", ["--no-redirection", "--backdrop", "mica", "--dark"]),
-    ("bare-tabbed-light", ["--no-redirection", "--backdrop", "tabbed"]),
-    ("bare-tabbed-dark", ["--no-redirection", "--backdrop", "tabbed", "--dark"]),
-    ("bare-acrylic-light", ["--no-redirection", "--backdrop", "acrylic"]),
-    ("bare-acrylic-dark", ["--no-redirection", "--backdrop", "acrylic", "--dark"]),
-    ("bare-none", ["--no-redirection", "--backdrop", "none"]),
-    ("bare-unset", ["--no-redirection"]),
-    # With the redirection bitmap, as Slint's windows are: winit asks for blur behind, and
-    # the bitmap is cleared to transparent black.
-    ("blur-erase-mica-light", ["--blur-behind", "--erase-black", "--backdrop", "mica"]),
-    ("blur-erase-mica-dark",
-     ["--blur-behind", "--erase-black", "--backdrop", "mica", "--dark"]),
-    ("blur-erase-tabbed-light", ["--blur-behind", "--erase-black", "--backdrop", "tabbed"]),
-    ("blur-erase-unset", ["--blur-behind", "--erase-black"]),
-    ("extend-erase-mica-light", ["--extend", "--erase-black", "--backdrop", "mica"]),
-    ("erase-mica-light", ["--erase-black", "--backdrop", "mica"]),
-    ("blur-mica-light", ["--blur-behind", "--backdrop", "mica"]),
-    # The swap chain the app presents through today.
-    ("hwnd-mica-light", ["--mode", "hwnd", "--blur-behind", "--erase-black", "--backdrop",
-                         "mica"]),
+    # As Slint's windows are: winit asks for blur behind, and the redirection bitmap is
+    # cleared to transparent black.
+    ("mica-light", ["--blur-behind", "--erase-black", "--backdrop", "mica"]),
+    ("tabbed-light", ["--blur-behind", "--erase-black", "--backdrop", "tabbed"]),
+    ("tabbed-dark", ["--blur-behind", "--erase-black", "--backdrop", "tabbed", "--dark"]),
+    ("unset", ["--blur-behind", "--erase-black"]),
 ]
 
 
@@ -101,18 +85,41 @@ def system_facts():
         "force_effect_mode": registry_value(winreg.HKEY_LOCAL_MACHINE,
                                             r"SOFTWARE\Microsoft\Windows\Dwm", "ForceEffectMode"),
         "composition": bool(composition.value),
+        "high_contrast": bool(high_contrast().dwFlags & 0x1),
         "remote_session": bool(user32.GetSystemMetrics(0x1000)),
         "screen": [user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)],
     }
 
 
-def turn_transparency_on():
+class HIGHCONTRASTW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD),
+                ("lpszDefaultScheme", wintypes.LPWSTR)]
+
+
+def set_transparency(on):
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PERSONALIZE) as handle:
-        winreg.SetValueEx(handle, "EnableTransparency", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(handle, "EnableTransparency", 0, winreg.REG_DWORD, int(on))
     result = ctypes.c_size_t()
-    # WM_SETTINGCHANGE to every top-level window, as Settings sends it.
-    user32.SendMessageTimeoutW(wintypes.HWND(0xFFFF), 0x001A, 0, "ImmersiveColorSet", 0x0002,
-                               2000, ctypes.byref(result))
+    # WM_SETTINGCHANGE to every top-level window, more than once, as Settings sends it.
+    for _ in range(2):
+        user32.SendMessageTimeoutW(wintypes.HWND(0xFFFF), 0x001A, 0, "ImmersiveColorSet",
+                                   0x0002, 2000, ctypes.byref(result))
+        time.sleep(0.5)
+
+
+def high_contrast():
+    state = HIGHCONTRASTW(cbSize=ctypes.sizeof(HIGHCONTRASTW))
+    # SPI_GETHIGHCONTRAST
+    user32.SystemParametersInfoW(0x0042, state.cbSize, ctypes.byref(state), 0)
+    return state
+
+
+def set_high_contrast(on):
+    state = high_contrast()
+    # HCF_HIGHCONTRASTON
+    state.dwFlags = state.dwFlags | 0x1 if on else state.dwFlags & ~0x1
+    # SPI_SETHIGHCONTRAST, written to the profile and announced.
+    return bool(user32.SystemParametersInfoW(0x0043, state.cbSize, ctypes.byref(state), 3))
 
 
 def set_wallpaper(out):
@@ -231,6 +238,20 @@ def photograph(hwnd, path):
 
 
 def run(out, exe, name, arguments):
+    # An opaque window behind the probe's clear column: its blue shows there if Windows
+    # draws nothing behind the probe's window.
+    backing = subprocess.Popen([exe, "--title", "probe backing", "--mode", "hwnd", "--rect",
+                                "-500,150,700,250", "--seconds", "40"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    find_window("probe backing")
+    time.sleep(0.8)
+    try:
+        return run_over(out, exe, name, arguments)
+    finally:
+        backing.kill()
+
+
+def run_over(out, exe, name, arguments):
     title = f"probe {name}"
     main = subprocess.Popen([exe, "--title", title, "--seconds", "30", *arguments],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -273,21 +294,44 @@ def main():
     facts = {"before": system_facts()}
     ImageGrab.grab(all_screens=True).save(out / "desktop-at-start.png")
     facts["first_run"] = leave_first_run_page(out)
-    turn_transparency_on()
+    set_transparency(True)
     facts["wallpaper_set"] = set_wallpaper(out)
     time.sleep(3.0)
     facts["after"] = system_facts()
     ImageGrab.grab(all_screens=True).save(out / "desktop.png")
     print(json.dumps(facts, indent=1))
     records = []
-    for name, arguments in VARIANTS:
-        record = run(out, exe, name, arguments)
-        records.append(record)
-        print(json.dumps(record))
-        sys.stdout.flush()
-    (out / "results.json").write_text(json.dumps({"facts": facts, "variants": records}, indent=1),
-                                      encoding="utf-8")
-    ImageGrab.grab(all_screens=True).save(out / "desktop-after.png")
+
+    def section(prefix):
+        for name, arguments in VARIANTS:
+            record = run(out, exe, f"{prefix}-{name}", arguments)
+            records.append(record)
+            print(json.dumps(record))
+            sys.stdout.flush()
+
+    try:
+        section("normal")
+        # Windows' own switch for its materials.
+        set_transparency(False)
+        time.sleep(4.0)
+        facts["without_transparency"] = system_facts()
+        section("notransparency")
+        set_transparency(True)
+        time.sleep(4.0)
+        # A contrast theme.
+        try:
+            facts["contrast_set"] = set_high_contrast(True)
+            time.sleep(12.0)
+            facts["contrast"] = system_facts()
+            ImageGrab.grab(all_screens=True).save(out / "desktop-contrast.png")
+            section("contrast")
+        finally:
+            facts["contrast_unset"] = set_high_contrast(False)
+            time.sleep(8.0)
+    finally:
+        (out / "results.json").write_text(
+            json.dumps({"facts": facts, "variants": records}, indent=1), encoding="utf-8")
+        ImageGrab.grab(all_screens=True).save(out / "desktop-after.png")
 
 
 if __name__ == "__main__":
