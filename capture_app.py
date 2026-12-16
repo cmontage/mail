@@ -515,22 +515,30 @@ def same_color(one, other):
 
 def leave_settings(app, hwnd, mail_page):
     """Back to mail, whose page has the color `mail_page`. The rail's first destination is
-    tried and recorded, and Settings' own button, which closes it, makes sure."""
-    found = {}
-    click(*mail_button(hwnd))
-    time.sleep(0.3)
-    park_cursor()
-    app.drain(1.5)
-    found["mail_button_left"] = same_color(page_color(hwnd), mail_page)
-    for attempt in range(2):
-        if same_color(page_color(hwnd), mail_page):
+    tried, and Settings' own button, which closes it, makes sure. What the page showed after
+    each click is recorded: "m" for mail and "s" for Settings, at a fifth of a second, at
+    three fifths and at a second and a half."""
+    found = {"clicks": []}
+
+    def press(name, point):
+        click(*point)
+        seen = ""
+        waited = 0.0
+        for moment in (0.2, 0.6, 1.5):
+            if moment == 0.6:
+                park_cursor()
+            app.drain(moment - waited)
+            waited = moment
+            seen += "m" if same_color(page_color(hwnd), mail_page) else "s"
+        found["clicks"].append(f"{name} {seen}")
+        return seen.endswith("m")
+
+    left = press("mail", mail_button(hwnd))
+    for _ in range(3):
+        if left:
             break
-        click(*settings_button(hwnd))
-        time.sleep(0.3)
-        park_cursor()
-        app.drain(1.5)
-        found["settings_button_clicks"] = attempt + 1
-    found["left"] = same_color(page_color(hwnd), mail_page)
+        left = press("settings", settings_button(hwnd))
+    found["left"] = left
     return found
 
 
