@@ -90,6 +90,11 @@ class DEVMODEW(ctypes.Structure):
     ]
 
 
+class HIGHCONTRASTW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD),
+                ("lpszDefaultScheme", wintypes.LPWSTR)]
+
+
 user32.EnumDisplaySettingsW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
                                         ctypes.POINTER(DEVMODEW)]
 user32.ChangeDisplaySettingsExW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(DEVMODEW),
@@ -132,6 +137,7 @@ def system_facts():
         "force_effect_mode": registry_value(winreg.HKEY_LOCAL_MACHINE,
                                             r"SOFTWARE\Microsoft\Windows\Dwm", "ForceEffectMode"),
         "composition": bool(composition.value),
+        "high_contrast": bool(high_contrast().dwFlags & 0x1),
         "screen": [user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)],
     }
 
@@ -157,10 +163,27 @@ def set_resolution(width, height):
     return result
 
 
-def turn_transparency_on():
+def set_transparency(on):
+    """Windows' own switch for its materials, "Transparency effects" in Settings."""
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PERSONALIZE) as handle:
-        winreg.SetValueEx(handle, "EnableTransparency", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(handle, "EnableTransparency", 0, winreg.REG_DWORD, int(on))
     announce_colors()
+
+
+def high_contrast():
+    state = HIGHCONTRASTW(cbSize=ctypes.sizeof(HIGHCONTRASTW))
+    # SPI_GETHIGHCONTRAST
+    user32.SystemParametersInfoW(0x0042, state.cbSize, ctypes.byref(state), 0)
+    return state
+
+
+def set_high_contrast(on):
+    """A contrast theme, as Settings turns one on: the system's default one."""
+    state = high_contrast()
+    # HCF_HIGHCONTRASTON
+    state.dwFlags = state.dwFlags | 0x1 if on else state.dwFlags & ~0x1
+    # SPI_SETHIGHCONTRAST, written to the profile and announced.
+    return bool(user32.SystemParametersInfoW(0x0043, state.cbSize, ctypes.byref(state), 3))
 
 
 def set_wallpaper(out):
@@ -588,6 +611,16 @@ def settings_announced(app, hwnd):
     app.drain(2.0)
 
 
+def transparency_off(app, hwnd):
+    set_transparency(False)
+    app.drain(3.0)
+
+
+def transparency_on(app, hwnd):
+    set_transparency(True)
+    app.drain(3.0)
+
+
 def enlarged(app, hwnd):
     left, top, width, height = PLACE
     user32.SetWindowPos(hwnd, None, left - 60, top - 40, width + 240, height + 100,
@@ -624,7 +657,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     facts = {"before": system_facts()}
     facts["resolution"] = set_resolution(1920, 1080)
-    turn_transparency_on()
+    set_transparency(True)
     facts["wallpaper_set"] = set_wallpaper(out)
     time.sleep(3.0)
     facts["after"] = system_facts()
@@ -682,6 +715,11 @@ def main():
         record("tray-dark", inactive=False, steps=[("shown-again", hidden_and_shown(exe))],
                kill=True)
         save_settings(theme="light", closeToTray=False, showTrayIcon=False)
+        # Windows' own switch for its materials, turned off and on under the app.
+        record("effects-light", inactive=False,
+               steps=[("transparency-off", transparency_off),
+                      ("transparency-on", transparency_on)])
+        set_transparency(True)
         # The other presenters.
         record("gdi-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
         record("gpu-light", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
@@ -696,6 +734,18 @@ def main():
         record("scenic-light", settings=True)
         save_settings(theme="dark")
         record("scenic-dark", settings=True)
+        # A contrast theme, last, since it changes the whole desktop.
+        save_settings(theme="light")
+        try:
+            facts["contrast_set"] = set_high_contrast(True)
+            time.sleep(12.0)
+            facts["contrast"] = system_facts()
+            record("contrast-light")
+            save_settings(theme="dark")
+            record("contrast-dark", inactive=False)
+        finally:
+            facts["contrast_unset"] = set_high_contrast(False)
+            time.sleep(8.0)
     finally:
         (out / "results.json").write_text(
             json.dumps({"facts": facts, "runs": records}, indent=1), encoding="utf-8")
