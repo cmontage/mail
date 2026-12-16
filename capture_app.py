@@ -70,6 +70,23 @@ dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c
 dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
 dwmapi.DwmIsCompositionEnabled.argtypes = [ctypes.POINTER(wintypes.BOOL)]
 ENUM_WINDOWS = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+class MemoryCounters(ctypes.Structure):
+    """PROCESS_MEMORY_COUNTERS_EX."""
+    _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t), ("PrivateUsage", ctypes.c_size_t)]
+
+
+psapi = ctypes.WinDLL("psapi")
+psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(MemoryCounters),
+                                       wintypes.DWORD]
+psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
 user32.EnumWindows.argtypes = [ENUM_WINDOWS, wintypes.LPARAM]
 
 
@@ -423,6 +440,25 @@ def photograph(hwnd, path):
     }
 
 
+def memory(process):
+    """The app's private and resident memory, in megabytes."""
+    counters = MemoryCounters()
+    counters.cb = ctypes.sizeof(counters)
+    if not psapi.GetProcessMemoryInfo(int(process._handle), ctypes.byref(counters), counters.cb):
+        return None
+    return {"private": round(counters.PrivateUsage / 1048576, 1),
+            "resident": round(counters.WorkingSetSize / 1048576, 1)}
+
+
+def shot(app, hwnd, path):
+    facts = photograph(hwnd, path)
+    try:
+        facts["memory"] = memory(app.process)
+    except Exception as error:  # noqa: BLE001 - a photograph is worth more than its figures
+        facts["memory_error"] = repr(error)
+    return facts
+
+
 class App:
     def __init__(self, exe, environment=None):
         self.output = []
@@ -595,11 +631,11 @@ def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=Fa
         app.drain(settle)
         activate(hwnd)
         app.drain(settle)
-        record["active"] = photograph(hwnd, out / f"{name}-active.png")
+        record["active"] = shot(app, hwnd, out / f"{name}-active.png")
         if inactive:
             deactivate()
             app.drain(settle)
-            record["inactive"] = photograph(hwnd, out / f"{name}-inactive.png")
+            record["inactive"] = shot(app, hwnd, out / f"{name}-inactive.png")
         if settings:
             activate(hwnd)
             app.drain(1.0)
@@ -607,13 +643,13 @@ def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=Fa
             time.sleep(0.3)
             park_cursor()
             app.drain(settle + 2.0)
-            record["settings"] = photograph(hwnd, out / f"{name}-settings.png")
+            record["settings"] = shot(app, hwnd, out / f"{name}-settings.png")
             # The app opens on the workspace it was closed in, so it is left in mail.
             record["leave_settings"] = leave_settings(app, hwnd, record["active"]["page"]["mean"])
         for suffix, action in steps:
             hwnd = action(app, hwnd) or hwnd
             app.drain(settle)
-            record[suffix] = photograph(hwnd, out / f"{name}-{suffix}.png")
+            record[suffix] = shot(app, hwnd, out / f"{name}-{suffix}.png")
         ImageGrab.grab(all_screens=True).save(out / f"{name}-screen.png")
     except Exception as error:  # noqa: BLE001 - a failed step is a finding of the probe
         record["error"] = repr(error)
@@ -664,24 +700,6 @@ def contrast_on(app, hwnd):
 def contrast_off(app, hwnd):
     set_high_contrast(False)
     app.drain(8.0)
-
-
-def composer(app, hwnd):
-    """Ctrl+N opens the composer in a window of its own, which the look gives no material."""
-    before = set(app_windows(app.process.pid))
-    activate(hwnd)
-    # Control and N down, then up. KEYEVENTF_KEYUP is 2.
-    for key, flags in ((0x11, 0), (0x4E, 0), (0x4E, 2), (0x11, 2)):
-        user32.keybd_event(key, 0, flags, None)
-        time.sleep(0.05)
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        opened = [window for window in app_windows(app.process.pid) if window not in before]
-        if opened:
-            app.drain(3.0)
-            return opened[0]
-        app.drain(0.3)
-    raise RuntimeError("no composer window")
 
 
 def enlarged(app, hwnd):
@@ -797,6 +815,13 @@ def main():
         save_settings(theme="light")
         # The other presenters.
         record("gdi-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
+        # A window that can't show a material keeps none on the frame Windows draws, and
+        # keeps the system's dark mode there.
+        save_settings(windowFrame="system")
+        record("gdi-frame-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
+        save_settings(theme="dark")
+        record("gdi-frame-dark", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
+        save_settings(theme="light", windowFrame="integrated")
         record("gpu-light", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
                wait_gpu=True)
         save_settings(theme="dark")
@@ -809,9 +834,30 @@ def main():
         record("scenic-light", settings=True)
         save_settings(theme="dark")
         record("scenic-dark", settings=True)
-        # Another window of the app, which stands on no material.
+        # The states above once more over this picture, for the eye rather than the numbers.
+        save_settings(theme="light", windowFrame="system")
+        record("scenic-frame-light", inactive=False)
+        save_settings(theme="dark")
+        record("scenic-frame-dark", inactive=False)
+        save_settings(theme="light", showTabs=False)
+        record("scenic-no-bar-light", inactive=False)
+        save_settings(theme="dark")
+        record("scenic-no-bar-dark", inactive=False)
+        save_settings(theme="light", showTabs=True, windowFrame="integrated")
+        record("scenic-gdi-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
+        save_settings(theme="dark")
+        record("scenic-gpu-dark", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
+               inactive=False, wait_gpu=True)
+        set_transparency(False)
+        time.sleep(2.0)
+        try:
+            record("scenic-no-transparency-dark", inactive=False)
+            save_settings(theme="light")
+            record("scenic-no-transparency-light", inactive=False)
+        finally:
+            set_transparency(True)
+            time.sleep(2.0)
         save_settings(theme="light")
-        record("composer-light", inactive=False, steps=[("composer", composer)])
         # A contrast theme, last, since it changes the whole desktop. First one that comes and
         # goes under the app.
         try:
@@ -828,7 +874,12 @@ def main():
             record("contrast-light", steps=[("contrast-left", contrast_off)])
             set_high_contrast(True)
             time.sleep(12.0)
-            save_settings(theme="dark")
+            # The same under the frame Windows draws.
+            save_settings(windowFrame="system")
+            record("contrast-frame-light", inactive=False, steps=[("contrast-left", contrast_off)])
+            set_high_contrast(True)
+            time.sleep(12.0)
+            save_settings(theme="dark", windowFrame="integrated")
             record("contrast-dark", inactive=False)
         finally:
             facts["contrast_unset"] = set_high_contrast(False)
