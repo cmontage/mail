@@ -46,10 +46,13 @@ user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintyp
 user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetWindow.restype = wintypes.HWND
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
 user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
                                ctypes.c_void_p]
+user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_void_p]
 user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
                                          wintypes.UINT]
 user32.SystemParametersInfoW.restype = wintypes.BOOL
@@ -299,6 +302,28 @@ def window_attributes(hwnd):
     return found
 
 
+def clear_desktop():
+    """Minimize every other window, so that the desktop's picture is all that lies behind the
+    app and beside it in a photograph."""
+    minimized = []
+
+    def collect(hwnd, _):
+        name = ctypes.create_unicode_buffer(200)
+        user32.GetClassNameW(hwnd, name, 200)
+        if (user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd)
+                and not user32.GetWindow(hwnd, GW_OWNER)
+                and not user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW
+                and name.value not in ("Progman", "WorkerW", "Shell_TrayWnd",
+                                       "Shell_SecondaryTrayWnd")):
+            # SW_MINIMIZE
+            user32.ShowWindow(hwnd, 6)
+            minimized.append(name.value)
+        return True
+
+    user32.EnumWindows(ENUM_WINDOWS(collect), 0)
+    return minimized
+
+
 def app_windows(pid):
     found = []
 
@@ -340,8 +365,10 @@ def foreground_facts():
 
 
 def click(x, y):
-    # Press right after the move, before a tooltip opens and takes the click.
+    # The window hears of the move before the press, and the press comes before a tooltip
+    # opens and takes it.
     user32.SetCursorPos(x, y)
+    time.sleep(0.15)
     user32.mouse_event(0x0002, 0, 0, 0, None)
     time.sleep(0.05)
     user32.mouse_event(0x0004, 0, 0, 0, None)
@@ -629,6 +656,34 @@ def transparency_on(app, hwnd):
     app.drain(3.0)
 
 
+def contrast_on(app, hwnd):
+    set_high_contrast(True)
+    app.drain(12.0)
+
+
+def contrast_off(app, hwnd):
+    set_high_contrast(False)
+    app.drain(8.0)
+
+
+def composer(app, hwnd):
+    """Ctrl+N opens the composer in a window of its own, which the look gives no material."""
+    before = set(app_windows(app.process.pid))
+    activate(hwnd)
+    # Control and N down, then up. KEYEVENTF_KEYUP is 2.
+    for key, flags in ((0x11, 0), (0x4E, 0), (0x4E, 2), (0x11, 2)):
+        user32.keybd_event(key, 0, flags, None)
+        time.sleep(0.05)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        opened = [window for window in app_windows(app.process.pid) if window not in before]
+        if opened:
+            app.drain(3.0)
+            return opened[0]
+        app.drain(0.3)
+    raise RuntimeError("no composer window")
+
+
 def enlarged(app, hwnd):
     left, top, width, height = PLACE
     user32.SetWindowPos(hwnd, None, left - 60, top - 40, width + 240, height + 100,
@@ -665,6 +720,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     facts = {"before": system_facts()}
     facts["resolution"] = set_resolution(1920, 1080)
+    facts["minimized"] = clear_desktop()
     set_transparency(True)
     facts["wallpaper_set"] = set_wallpaper(out)
     time.sleep(3.0)
@@ -728,6 +784,17 @@ def main():
                steps=[("transparency-off", transparency_off),
                       ("transparency-on", transparency_on)])
         set_transparency(True)
+        # The same switch off before the app starts.
+        set_transparency(False)
+        time.sleep(2.0)
+        try:
+            record("no-transparency-light")
+            save_settings(theme="dark")
+            record("no-transparency-dark", inactive=False)
+        finally:
+            set_transparency(True)
+            time.sleep(2.0)
+        save_settings(theme="light")
         # The other presenters.
         record("gdi-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
         record("gpu-light", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
@@ -742,13 +809,25 @@ def main():
         record("scenic-light", settings=True)
         save_settings(theme="dark")
         record("scenic-dark", settings=True)
-        # A contrast theme, last, since it changes the whole desktop.
+        # Another window of the app, which stands on no material.
         save_settings(theme="light")
+        record("composer-light", inactive=False, steps=[("composer", composer)])
+        # A contrast theme, last, since it changes the whole desktop. First one that comes and
+        # goes under the app.
+        try:
+            record("contrast-arrives-light", inactive=False,
+                   steps=[("contrast-on", contrast_on), ("contrast-off", contrast_off)])
+        finally:
+            set_high_contrast(False)
+            time.sleep(8.0)
         try:
             facts["contrast_set"] = set_high_contrast(True)
             time.sleep(12.0)
             facts["contrast"] = system_facts()
-            record("contrast-light")
+            # A window made in a contrast theme, and the same window once the theme is gone.
+            record("contrast-light", steps=[("contrast-left", contrast_off)])
+            set_high_contrast(True)
+            time.sleep(12.0)
             save_settings(theme="dark")
             record("contrast-dark", inactive=False)
         finally:
