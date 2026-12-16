@@ -1,0 +1,73 @@
+name: Probe the Windows look's build
+on:
+  push:
+    branches: [tmp/probe-mica-build]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  # Named as the packaging job is, so that its cached dependencies are found.
+  windows:
+    name: Windows-style look (x64)
+    runs-on: windows-2025
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: native-windows-x64
+          save-if: false
+      - name: Build release executable
+        shell: bash
+        env:
+          # As the packaging job builds it, with the look's feature added.
+          RUSTFLAGS: "-C target-feature=+crt-static -C link-arg=/STACK:8000000"
+        run: cargo build --locked --release --no-default-features --features remote-content,gpu-renderer,look-windows --bin flectar-mail
+      - name: Package executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/package/windows | Out-Null
+          New-Item -ItemType Directory -Force "target/package/windows/LICENSES/Google Sans Flex" | Out-Null
+          New-Item -ItemType Directory -Force "target/package/windows/LICENSES/Noto Emoji" | Out-Null
+          python scripts/stage-pdfium.py win-x64 target/package/windows
+          if ($LASTEXITCODE -ne 0) { throw "PDFium staging failed" }
+          python scripts/stage-dxc.py x64 target/package/windows
+          if ($LASTEXITCODE -ne 0) { throw "DirectX Shader Compiler staging failed" }
+          Copy-Item target/release/flectar-mail.exe target/package/windows/
+          Copy-Item README.md target/package/windows/
+          Copy-Item LICENSE target/package/windows/
+          Copy-Item LICENSES/* target/package/windows/LICENSES/ -Recurse -Force
+          Copy-Item THIRD_PARTY_NOTICES.md target/package/windows/
+          Copy-Item resources/fonts/google-sans-flex/OFL.txt "target/package/windows/LICENSES/Google Sans Flex/"
+          Copy-Item resources/fonts/google-sans-flex/README.md "target/package/windows/LICENSES/Google Sans Flex/"
+          Copy-Item resources/fonts/noto-emoji/OFL.txt "target/package/windows/LICENSES/Noto Emoji/"
+          Copy-Item resources/fonts/noto-emoji/README.md "target/package/windows/LICENSES/Noto Emoji/"
+          Compress-Archive -Path target/package/windows/* -DestinationPath target/flectar-mail-windows-look-x64.zip -Force
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flectar-mail-windows-look-x64
+          path: target/flectar-mail-windows-look-x64.zip
+          if-no-files-found: error
+      # The packaging job's own checks of a build, with each presenter.
+      - name: Preview a PDF
+        if: success() || failure()
+        shell: pwsh
+        run: python scripts/test-pdf-preview.py target/package/windows/flectar-mail.exe
+      - name: Close the app from its window, CPU mode
+        if: success() || failure()
+        shell: pwsh
+        run: python scripts/test-clean-exit.py target/package/windows/flectar-mail.exe
+      - name: Close the app from its window, GDI
+        if: success() || failure()
+        shell: pwsh
+        run: python scripts/test-clean-exit.py target/package/windows/flectar-mail.exe --gdi
+      - name: Close the app from its window, GPU mode
+        if: success() || failure()
+        shell: pwsh
+        run: python scripts/test-clean-exit.py target/package/windows/flectar-mail.exe --gpu

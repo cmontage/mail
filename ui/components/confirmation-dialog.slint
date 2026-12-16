@@ -1,0 +1,171 @@
+import { HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Button } from "button.slint";
+import { TypeScale } from "../typography.slint";
+import { AppTheme, LayoutMetrics } from "../design-system.slint";
+
+// Reusable destructive confirmation overlay. The scrim intentionally does
+// not dismiss the dialog: data deletion must end in an explicit choice.
+export component ConfirmationDialog inherits Rectangle {
+    in-out property <bool> open: false;
+    in property <string> title;
+    in property <string> subject;
+    in property <string> description;
+    in property <string> detail: @tr("This action cannot be undone.");
+    in property <string> confirm-label: @tr("Confirm");
+    in property <string> cancel-label: @tr("Cancel");
+    in property <image> icon;
+    in property <color> surface;
+    in property <color> dialog-border-color;
+    in property <color> title-color;
+    in property <color> body-color;
+    in property <color> muted-color;
+    in property <color> danger-color: #d04a43;
+    // A confirmation that destroys nothing, such as marking mail read, asks
+    // in the accent color instead of red.
+    in property <bool> destructive: true;
+    private property <color> tone: root.destructive ? root.danger-color : AppTheme.accent;
+    // An optional step before deciding, such as saving a copy of what will be
+    // deleted. It leaves the dialog open and reports in `action-status`.
+    in property <string> action-label;
+    in property <string> action-status;
+    in property <bool> action-enabled: true;
+    // A second way to confirm, such as deleting every event of a series
+    // rather than one. Its button sits between the other two, and
+    // `alternative-confirmed` reports it.
+    in property <string> alternative-label;
+    // Stacks the buttons at any width, for labels as long as a site's name.
+    in property <bool> stacked-buttons;
+    callback confirmed;
+    callback cancelled;
+    callback action();
+    callback alternative-confirmed;
+    // The button Return and Space press, which Tab moves on: 0 cancels, 1 is
+    // the alternative and 2 confirms.
+    private property <int> chosen: 0;
+    private property <bool> has-alternative: root.alternative-label != "";
+    // Narrow panels stack their buttons, three sooner than two.
+    private property <bool> stacked: root.stacked-buttons || panel.width < (root.has-alternative ? 420px : 360px);
+
+    visible: root.open;
+    background: AppTheme.scrim;
+    z: 1000;
+    // Slint has no dialog accessibility role; groupbox is the closest
+    // semantic container, while the focused scope owns keyboard interaction.
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    function cancel() {
+        root.open = false;
+        root.cancelled();
+    }
+
+    function confirm() {
+        root.open = false;
+        root.confirmed();
+    }
+
+    function confirm-alternative() {
+        root.open = false;
+        root.alternative-confirmed();
+    }
+
+    // Move the chosen button to the next one, or with `back` the one before,
+    // around the row.
+    function step(back: bool) {
+        if root.has-alternative {
+            root.chosen = mod(root.chosen + (back ? 2 : 1), 3);
+        } else {
+            root.chosen = root.chosen == 2 ? 0 : 2;
+        }
+    }
+
+    // A dialog that `if` creates is open from the start, and `changed` is not
+    // called for a starting value, so it takes the focus as it is created
+    // too. Without it, keys would go to whatever opened it behind the scrim.
+    init => { root.take-focus(); }
+    changed open => { root.take-focus(); }
+
+    function take-focus() {
+        if root.open {
+            root.chosen = 0;
+            dialog-focus.focus();
+        }
+    }
+
+    // Consume pointer input over the entire scrim without closing.
+    TouchArea { enabled: root.open; }
+
+    panel := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(460px, parent.width - 32px);
+        height: max(244px, dialog-content.preferred-height);
+        border-radius: LayoutMetrics.corner-base * 1.2;
+        border-width: 1px;
+        border-color: root.dialog-border-color;
+        background: root.surface;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000055;
+
+        dialog-focus := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.cancel();
+                    return accept;
+                }
+                if event.text == Key.Tab || event.text == Key.Backtab {
+                    root.step(event.text == Key.Backtab || event.modifiers.shift);
+                    return accept;
+                }
+                if event.text == Key.Return || event.text == Key.Space {
+                    if root.chosen == 2 {
+                        root.confirm();
+                    } else if root.chosen == 1 {
+                        root.confirm-alternative();
+                    } else {
+                        root.cancel();
+                    }
+                    return accept;
+                }
+                reject
+            }
+
+            dialog-content := VerticalBox {
+                padding-top: 22px;
+                padding-right: 22px;
+                padding-bottom: 20px;
+                padding-left: 22px;
+                spacing: 12px;
+
+                HorizontalBox {
+                    height: max(panel.width < 360px ? 56px : 42px, dialog-title.preferred-height + 16px);
+                    spacing: 12px;
+                    Rectangle {
+                        width: 42px;
+                        height: 42px;
+                        border-radius: self.height / 2;
+                        background: root.tone.with-alpha(0.14);
+                        Image { x: 11px; y: 11px; width: 20px; height: 20px; source: root.icon; colorize: root.tone; image-fit: contain; accessible-role: none; }
+                    }
+                    dialog-title := Text { text: root.title; color: root.title-color; font-size: TypeScale.heading; font-weight: 700; vertical-alignment: center; wrap: word-wrap; }
+                }
+
+                if root.subject != "" : Text { text: root.subject; color: root.body-color; font-size: TypeScale.secondary; font-weight: 600; wrap: char-wrap; }
+                Text { min-height: 42px; text: root.description; color: root.body-color; font-size: TypeScale.secondary; wrap: word-wrap; vertical-alignment: center; }
+                Text { min-height: 26px; text: root.detail; color: root.muted-color; font-size: TypeScale.caption; wrap: word-wrap; vertical-alignment: center; }
+                if root.action-label != "" : Button { height: LayoutMetrics.medium-control-height; text: root.action-label; enabled: root.action-enabled; clicked => { root.action(); } }
+                if root.action-label != "" && root.action-status != "" : Text { text: root.action-status; color: root.body-color; font-size: TypeScale.caption; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+
+                GridLayout {
+                    height: root.stacked ? (root.has-alternative ? 118px : 76px) : 34px;
+                    spacing: 8px;
+                    Button { row: 0; col: 0; height: LayoutMetrics.medium-control-height; text: root.cancel-label; label-overflow: elide; selected: root.chosen == 0; clicked => { root.cancel(); } }
+                    if root.has-alternative : Button { row: root.stacked ? 1 : 0; col: root.stacked ? 0 : 1; height: LayoutMetrics.medium-control-height; text: root.alternative-label; label-overflow: elide; selected: root.chosen == 1; clicked => { root.confirm-alternative(); } }
+                    Button { row: root.stacked ? (root.has-alternative ? 2 : 1) : 0; col: root.stacked ? 0 : (root.has-alternative ? 2 : 1); height: LayoutMetrics.medium-control-height; text: root.confirm-label; label-overflow: elide; destructive: root.destructive; primary: !root.destructive; clicked => { root.confirm(); } }
+                }
+            }
+        }
+    }
+}

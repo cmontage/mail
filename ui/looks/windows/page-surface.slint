@@ -1,0 +1,23 @@
+import { AppTheme } from "../../design-system.slint";
+import { Win } from "win.slint";
+
+// What a workspace stands on in the Windows look (docs/design-system.md,
+// Looks): the layer NavigationView lays an app's content on, beside its pane
+// and under the title bar. Where the layer meets them it has the card's
+// stroke along its left and its top, and an 8 px corner between the two
+// (NavigationViewContentGridBorderThickness 1,1,0,0 and
+// NavigationViewContentGridCornerRadius 8,0,0,0). The stroke lies around the
+// layer, on the window: the line along the top in the tab strip's last pixels
+// (TabStripSurface), the rest in the rail's (the slot around the workspaces,
+// switcher.slint). So the layer's own corner is the stroke's inner one, and
+// the window shows around it, which may be Windows' own material
+// (WindowMaterial).
+export component PageSurface inherits Rectangle {
+    in property <bool> flat;
+
+    // Under the bar the layer has its corner. Without a bar it begins at the
+    // window's own edge, and the line runs straight up to it.
+    border-top-left-radius: !root.flat && AppTheme.top-bar ? Win.overlay-radius - 1px : 0px;
+
+    @children
+}

@@ -1,0 +1,311 @@
+# Slint winit backend patches
+
+## Wayland file drops
+
+Slint 1.19 still runs on winit 0.30, which doesn't report files dragged onto a
+window on Wayland. Files dragged from a file manager onto Flectar Mail did
+nothing there, in the Flatpak too. The clipboard's own data device takes those
+drags instead (see `patches/smithay-clipboard/README.md`), and this patch hands
+them to the window as the `HoveredFile`, `HoveredFileCancelled` and
+`DroppedFile` events winit gives on other platforms. Slint's own winit 0.31
+branch reports them natively.
+
+## Smooth and tear-free frames on Windows
+
+In CPU mode on Windows, scrolling tore (Mail #343). In about a quarter of the
+frames of a recording, the top of the window showed the new frame and the
+bottom the previous one, with the line slowly moving. Animations didn't run
+smoothly either. Two causes add up.
+
+Softbuffer blits each frame into the window with GDI. Since Windows 7, GDI
+draws straight into the surface that DWM composes from, and nothing marks the
+end of a frame, so a composition during the blit shows half of each. A swap
+chain hands DWM complete frames, which is why GPU mode never tore. Chromium's
+software output and Firefox's software WebRender present CPU-rendered frames
+through a DXGI swap chain for this reason, and GTK can too.
+
+The frame throttle also started a frame every whole number of milliseconds
+from the monitor's refresh rate, every 16 ms at 60 Hz instead of every 16.67
+ms. Frames slipped against the display by about 0.67 ms each, so every 25th one
+was shown twice or not at all, and the blits kept passing through DWM's
+compositions.
+
+## Smooth software frames on macOS
+
+In CPU mode on macOS, scrolling a list stuttered, while GPU mode was smooth.
+Softbuffer's Core Graphics backend allocates a new window-sized buffer for each
+frame, wraps it in a `CGImage` that the window server uploads whole, reports a
+buffer age of 0 and ignores the damage. Slint therefore drew every pixel of the
+window for every frame: on a Retina screen about 6 million pixels, 24 MB, in
+the 8.3 ms that a 120 Hz frame has.
+
+## Windows that fit the screen
+
+winit creates a window at the default position with the default size and only
+then gives it the size Slint asks for. Windows cascades that position off the
+top left of a monitor for a window of the default size, so a window sized for a
+larger screen opened partly below the screen edge or behind the taskbar
+(Mail #433). The main window asks for 1320 by 800 logical pixels. That is
+taller than a 1366 by 768 screen, and at 125% scale on a 1920 by 1080 screen it
+leaves no room for the offset Windows places it at. Its client area also came
+out taller than asked by the caption, because winit adds a standard frame to
+the size and Flectar Mail's window draws its own title bar. The bottom of the
+window, with the last rows of the mail list, stayed out of reach until the
+window was moved. In alpha.7 that part also stayed white once the window was
+moved onto the screen, which Slint 1.19 and the DXGI presenter fixed.
+Microsoft's guidance for window placement is to move such a window until all
+of it is visible on its monitor, and to shrink a resizable window that is
+larger than the monitor until it fits. Chromium sizes its first window to the
+work area in the same way.
+
+## Windows that come back from the tray
+
+Flectar Mail destroys its window when it goes to the tray (`src/desktop.rs`),
+and Slint creates it again on show at its preferred size. The size the user
+gave the window was lost, and so was the size a maximized window goes back to
+when restored. On Windows Server 2025, a window closed from the taskbar while
+minimized came back at -32000, -32000, the position Windows parks minimized
+windows at, off every screen, until patch 0005 moved it. Slint's main branch
+does the same, creating every window at its preferred size. Microsoft's
+guidance for redisplayed windows is to show them with the size, location and
+state they had, and to move or resize them only when the monitor configuration
+no longer allows that.
+
+## Windows that open at the size they had
+
+Flectar Mail gives its main window the size it had when it was last closed
+(Mail #254), as Slint's `set_size` before the window is shown. That size is the
+client area's, and winit makes a frame for it with a caption. Flectar Mail's
+window draws its own title bar, so on Windows its client area came out taller
+than the saved size by the caption and the top border, the same as for the
+preferred size before patch 0005, and it grew by that much at every start.
+
+## A window icon only where one is shown
+
+Slint reads a window's `icon` on every system and decodes it for winit. Only
+X11 and Windows show an icon that a window sets. macOS, Wayland and the mobile
+systems take it from the application, and winit drops one set there. Flectar
+Mail's window icon is 256 by 256 pixels, so on those systems 256 KiB of pixels
+stayed in memory for as long as the app ran without ever being shown.
+
+## A full-size SVG window icon
+
+Where the icon is shown, a raster icon's decoded pixels stay in Slint's image
+cache for as long as the app runs, 256 KiB for Flectar Mail's 256 by 256 PNG.
+An SVG icon keeps only its parsed tree, about 4 KiB, but Slint draws it at 64
+logical pixels for winit, and X11 window switchers show the icon at up to 256
+pixels. Drawn from its SVG at 256 pixels, the icon has the same pixels as the
+PNG, which the same resvg drew from the same SVG.
+
+## Maximized windows across scale changes
+
+When the display scale changed while Flectar Mail was maximized on Windows, the
+app crashed in CPU mode, and a change to a lower scale un-maximized the window
+(Mail #777). Slint keeps a window's logical size until winit reports a resize,
+as a TODO in its handler notes. On Windows, winit keeps the size in pixels of a
+maximized or full screen window, so no resize followed, and the window item
+kept its logical size from the old scale factor. At a higher scale it needed
+more pixels than the surface has, which the software renderer's size check
+rejects. At a lower scale it was smaller than the window, so Slint resized the
+window to it, which un-maximized it.
+[Slint #15092](https://github.com/slint-ui/slint/issues/15092) describes the
+same gap after a size set before showing. Its fix, in Slint 1.19.1, left this
+case open.
+
+## The accent menu of a held key
+
+On macOS, the letter picked from a held key's accent menu replaces the letter
+typed before the cursor. AppKit gives the range to replace in the text input's
+text, so the patched winit (see `patches/winit/README.md`) takes the text
+around the cursor from the application and reports the range as
+`Ime::DeleteSurrounding`, as winit 0.31 does.
+
+## The material behind a window on Windows
+
+Windows 11 draws a material behind a window that asks for one, Mica for a
+window that stays open, and shows it where the window's own pixels are clear.
+The Windows-style look stands on it (`docs/design-system.md`, Choosing a
+look). Slint makes its windows on Windows transparent, and a GPU renderer
+presents their frames with their alpha, through a swap chain made for
+composition. In CPU mode a frame's clear pixels came out black: the window's
+own swap chain has no alpha, and neither have GDI's blits.
+
+## Sources and adaptation
+
+`crates/i-slint-backend-winit` is the published 1.19.1 archive, revision
+`5d235f5fbf237c74d18c1c6af4dd1821fe46acd0`, plus thirteen patches.
+`0001-dependency-scanner.patch` lists five dependencies that the release
+declares but does not import, so `cargo machete` can scan the crate. The other
+twelve are ours.
+
+`0002-wayland-file-drops.patch` gives the clipboard a drop handler that sends
+each drag to the event loop, which finds the window by its Wayland surface and
+dispatches the winit events. For a drop with a document portal key, the handler
+asks the FileTransfer portal for files a sandboxed app can read.
+
+`0003-frame-pacing-on-the-compositor-clock.patch` computes the throttle's
+period in nanoseconds on every platform. On Windows it also starts each frame
+at DWM's next vblank, which `DwmGetCompositionTimingInfo` gives, as Chromium
+paces its software frames and winit #2412 proposes. When DWM has no timing, or
+follows a monitor with another refresh rate than the window's, the plain
+period is used.
+
+`0004-windows-software-present-through-dxgi.patch` presents the software
+renderer's frames through a two-buffer flip model swap chain, as Chromium's
+software output does. Slint draws into a CPU-readable staging texture of a WARP
+device, which needs no graphics driver. The damage is copied into the back
+buffer, and `Present1` hands DWM the whole frame with its dirty rectangles. All
+windows share one device. Where Direct3D 11 or DXGI isn't available, when the
+first present fails, and when `SLINT_SOFTWARE_GDI` is set, softbuffer draws
+with GDI as before. GDI no longer draws into a window once a flip model swap
+chain presented to it, even after the swap chain is gone, so a present that
+fails later gets a new swap chain instead. The swap chain's two buffers add two
+window-sized surfaces, and the staging texture takes the place of softbuffer's
+bitmap. The Windows packaging job runs `scripts/test-clean-exit.py` with both
+presenters and prints the app's memory for each.
+
+`0005-windows-fit-new-windows-into-the-work-area.patch` checks a window on
+Windows before its first frame, after Slint gave it its preferred size. When
+the window doesn't fit in the work area of the monitor that Windows put it on,
+it moves inside and shrinks as far as needed. The patch sets the outer frame
+itself, from the borders the window actually has, so the client area gets the
+size Slint asked for. Flectar Mail's window keeps only the side and bottom
+borders of the standard frame. A minimized window is left alone. Slint shows a
+hidden window again where the user left it, unless it is on no monitor at all,
+for example after the monitor it was on was disconnected. The Windows packaging
+job's `scripts/test-clean-exit.py` fails when a window of the app doesn't fit
+the work area of its monitor. The runners' screen is 1024 by 768 pixels.
+
+`0006-keep-a-window-s-size-and-place-across-hiding.patch` records where a
+window is before hiding destroys it. On Windows that is the window's placement,
+with the rectangle it has when restored, which stays the one the user gave it
+while the window is minimized or maximized, and the work area of its monitor.
+The window created again on show gets that placement back before its first
+frame instead of its preferred size. Patch 0005 then moves it only when that
+work area changed while it was hidden, as after a resolution change, or when it
+is on no monitor at all. Elsewhere the window is created at the size it had,
+which `suspend()` saved, unless it was maximized or full screen, since that
+size isn't the one it is restored to. A size or position the application sets
+while the window is hidden wins. Flectar Mail maximizes the window again itself
+(`src/window_controller.rs`).
+
+`0007-windows-frame-a-size-set-before-showing.patch` keeps a size the
+application sets while a window has no native window, and on Windows passes it
+to patch 0005's check when the window is shown, as the preferred size is. The
+frame is then set from the borders the window actually has, so the client area
+gets that size. A window created maximized would be shown at once and remember
+the frame winit made, so Flectar Mail maximizes its window only after showing
+it (`src/window_places.rs`).
+
+`0008-read-the-window-icon-only-where-it-is-shown.patch` leaves the `icon`
+property unread on macOS, iOS, Android, the web and Wayland, where winit's
+`set_window_icon` does nothing, so its image is never decoded there.
+
+`0009-draw-an-svg-window-icon-at-full-size.patch` draws an SVG window icon at
+256 pixels, or at 64 logical pixels where that is larger. The drawn pixels are
+freed once winit has the icon. A raster icon keeps its own size.
+
+`0010-windows-maximized-windows-across-scale-changes.patch` announces the size
+of a maximized or full screen window again after a scale change on Windows, so
+the window item gets that size at the new scale factor. Other windows keep
+waiting for the resize winit makes after the change.
+
+`0011-macos-software-present-through-iosurface.patch` presents the software
+renderer's frames on macOS through IOSurfaces on a sublayer of the window's
+view, placed as softbuffer places its own, as Chromium's software output does.
+Slint draws into a buffer kept between frames, so only the damage is drawn. The
+damage is copied into an IOSurface that the window server doesn't hold, with
+the alpha that softbuffer also ignores set, and that surface becomes the
+layer's contents. Each surface keeps what changed since it was last copied to.
+A new surface is made only while the window server holds all the others, up to
+three. At 120 Hz it holds two, so a window that keeps drawing has three: 66 MB
+for a 3024 by 1898 pixel window. While the window server holds all three, the
+frame waits for the next redraw rather than being drawn into a surface on
+screen. A minimized or covered window frees its kept buffer and every surface
+but the one on screen, and its next frame is drawn whole. The surfaces are
+tagged sRGB, the colour space softbuffer's DeviceRGB images are shown in, so
+colours stay the same on wide gamut screens. When an IOSurface can't be made or
+locked, and when `SLINT_SOFTWARE_CGIMAGE` is set, softbuffer presents as before.
+
+Measured on 12 December 2026 on a release build, on a 120 Hz MacBook with a
+1512 by 949 point window at scale 2, scrolling the message list with pixel
+wheel events for 12 seconds, two runs each. Frames per second are Slint's
+`SLINT_DEBUG_PERFORMANCE=refresh_lazy,console` count of drawn frames, memory is
+`footprint`'s physical footprint:
+
+| | Frames per second | Idle | After scrolling | Peak |
+| --- | ---: | ---: | ---: | ---: |
+| CPU, IOSurface | 117 – 120 | 175 – 179 MB | 176 – 180 MB | 176 – 180 MB |
+| CPU, softbuffer | 30 | 210 MB | 176 – 178 MB | 233 MB |
+| GPU | 119 – 120 | 467 MB | 522 – 530 MB | 1269 – 1282 MB |
+
+Softbuffer took about 33 ms a frame. The IOSurfaces don't raise the footprint,
+since softbuffer's per-frame buffers and the window server's copies of them go.
+
+`0012-macos-surrounding-text-for-the-input-method.patch` gives winit on macOS
+up to 4000 bytes of the focused text input's text around the cursor, with the
+cursor and selection, and turns `Ime::DeleteSurrounding` into an empty
+composition commit whose replacement range covers those bytes and the
+selection.
+
+`0013-windows-software-frames-with-their-alpha.patch` adds the Cargo feature
+`renderer-software-transparency`, which a build with the Windows-style look
+turns on and no other. With it a window whose background isn't opaque as the
+window is made presents its software frames through a swap chain made for
+composition, with premultiplied alpha, and DirectComposition shows that swap
+chain over the window. The background decides, as it does on macOS, because
+every Slint window on Windows is made a transparent one and the window's
+attributes can't. Qt's Direct3D backend and Chromium's software output
+present this way, as does wgpu for Slint's GPU renderers. The presenter is
+patch 0004's, with its staging texture, its damage and its pacing. It
+presents a clear frame as it is made, so a swap chain that can't present is
+found out while the window's own swap chain can still take its place. The
+window counts on the alpha from then on, so a present that fails later gets a
+new swap chain of the same kind.
+`WinitWindowAccessor::presentation_may_use_transparency()` tells the
+application whether a window presents this way. A window whose background is
+opaque is presented as before, as is every window where DirectComposition
+isn't available and when `SLINT_SOFTWARE_GDI` is set. Every line the patch
+adds is behind the feature, so a build without it compiles the crate it
+compiled before.
+
+`Cargo.toml.orig` is kept unchanged for provenance. The standalone lockfile is
+omitted, and the application lockfiles resolve the patched manifest.
+
+Slint 1.19 reaches the Wayland clipboard through smithay-clipboard on the event
+loop's own connection
+([Slint #14248](https://github.com/slint-ui/slint/pull/14248)), which Flectar
+Mail carried as a backport for Slint 1.18 (Mail #108). smithay-clipboard is
+pinned to 0.7.2, which uses SCTK 0.19 like winit 0.30. Version 0.7.3 moved to
+SCTK 0.20 and would build a second copy.
+
+The reader's rich-text copy and primary selection still go through arboard
+(`src/reader_clipboard.rs`). Where arboard has no backend, rich copy falls back
+to plain text through Slint.
+
+## Verification and removal
+
+```sh
+python3 scripts/verify-slint-winit.py
+```
+
+The verifier downloads the checksum-pinned archive, checks its revision,
+applies the patches, and compares every file with the vendored crate. It also
+checks that the root, Android and OpenHarmony workspaces patch the crate, that
+their lockfiles resolve it locally for Slint 1.19.1, and the smithay-clipboard
+pin.
+
+When Flectar Mail moves to a Slint release on winit 0.31, the file drop patch
+goes together with smithay-clipboard, as `patches/smithay-clipboard/README.md`
+lists. The frame patches, the macOS one included, stay until a Slint release
+paces and presents software frames the same way, and the window patches until
+it places windows in the work area, keeps their size and place across hiding
+and gives a size set before showing to the client area. The icon patches stay
+until a Slint release leaves the icon alone where it is not shown and draws an
+SVG icon at the size window switchers show. The scale change patch stays until
+a Slint release announces the size of a window that keeps its size in pixels
+through a scale change.
+Patch 0012 goes together with the patched winit, as
+`patches/winit/README.md` lists. Patch 0013 stays until a Slint release
+presents a transparent window's software frames with their alpha on Windows.
+Remove the vendored crate when none is left.
