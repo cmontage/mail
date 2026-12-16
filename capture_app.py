@@ -249,9 +249,13 @@ def saved_settings():
 
 def announce_colors():
     result = ctypes.c_size_t()
-    # WM_SETTINGCHANGE to every top-level window, as Settings sends it.
-    user32.SendMessageTimeoutW(wintypes.HWND(0xFFFF), 0x001A, 0, "ImmersiveColorSet", 0x0002,
-                               2000, ctypes.byref(result))
+    # WM_SETTINGCHANGE to every top-level window, more than once, as Settings sends it. On
+    # Windows 11 24H2 a window that asks the system for its dark mode while it handles the
+    # first of them is still told the old one.
+    for _ in range(2):
+        user32.SendMessageTimeoutW(wintypes.HWND(0xFFFF), 0x001A, 0, "ImmersiveColorSet",
+                                   0x0002, 2000, ctypes.byref(result))
+        time.sleep(0.5)
 
 
 def set_system_light(light):
@@ -472,6 +476,41 @@ def settings_button(hwnd):
     return x + round(24 * scale), y + height - round(28 * scale)
 
 
+def page_color(hwnd):
+    """The mean color of the page's part that `photograph` measures."""
+    left, top, right, bottom = frame_on_screen(hwnd)
+    box = (max(left - 24, 0), max(top - 24, 0), right + 24, bottom + 24)
+    image = ImageGrab.grab(bbox=box, all_screens=True)
+    scale = user32.GetDpiForWindow(hwnd) / 96
+    found = region(image, box, client_on_screen(hwnd), scale, 400, 300, 900, 600)
+    return found["mean"] if found else None
+
+
+def same_color(one, other):
+    return bool(one and other) and all(abs(a - b) <= 3 for a, b in zip(one, other))
+
+
+def leave_settings(app, hwnd, mail_page):
+    """Back to mail, whose page has the color `mail_page`. The rail's first destination is
+    tried and recorded, and Settings' own button, which closes it, makes sure."""
+    found = {}
+    click(*mail_button(hwnd))
+    time.sleep(0.3)
+    park_cursor()
+    app.drain(1.5)
+    found["mail_button_left"] = same_color(page_color(hwnd), mail_page)
+    for attempt in range(2):
+        if same_color(page_color(hwnd), mail_page):
+            break
+        click(*settings_button(hwnd))
+        time.sleep(0.3)
+        park_cursor()
+        app.drain(1.5)
+        found["settings_button_clicks"] = attempt + 1
+    found["left"] = same_color(page_color(hwnd), mail_page)
+    return found
+
+
 def place(hwnd):
     left, top, width, height = PLACE
     # SWP_NOZORDER | SWP_NOACTIVATE
@@ -479,7 +518,7 @@ def place(hwnd):
 
 
 def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=False,
-        wait_gpu=False, steps=(), mail_first=True, kill=False):
+        wait_gpu=False, steps=(), kill=False):
     """One launch of the app. `steps` are (suffix, action) pairs: each action gets the app and
     its window and returns the window to photograph under that suffix, or None for the same
     one."""
@@ -497,12 +536,6 @@ def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=Fa
         place(hwnd)
         app.drain(settle)
         activate(hwnd)
-        if mail_first:
-            # The app opens on the workspace it was closed in.
-            app.drain(0.6)
-            click(*mail_button(hwnd))
-            time.sleep(0.3)
-            park_cursor()
         app.drain(settle)
         record["active"] = photograph(hwnd, out / f"{name}-active.png")
         if inactive:
@@ -517,10 +550,8 @@ def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=Fa
             park_cursor()
             app.drain(settle + 2.0)
             record["settings"] = photograph(hwnd, out / f"{name}-settings.png")
-            click(*mail_button(hwnd))
-            time.sleep(0.3)
-            park_cursor()
-            app.drain(1.5)
+            # The app opens on the workspace it was closed in, so it is left in mail.
+            record["leave_settings"] = leave_settings(app, hwnd, record["active"]["page"]["mean"])
         for suffix, action in steps:
             hwnd = action(app, hwnd) or hwnd
             app.drain(settle)
@@ -613,7 +644,7 @@ def main():
 
     try:
         # A new profile opens on the welcome screen, which covers the window.
-        record("welcome-light", inactive=False, mail_first=False)
+        record("welcome-light", inactive=False)
         seed_local_account()
         facts["settings_row_existed"] = save_settings(theme="light")
         record("mail-light", settings=True, steps=[("enlarged", enlarged)])
@@ -637,12 +668,11 @@ def main():
         record("system-frame-light")
         save_settings(theme="dark")
         record("system-frame-dark", inactive=False)
-        # Without a bar at the window's top the material is Mica, not Mica Alt. The rail starts
-        # higher then, so nothing is clicked in it.
+        # Without a bar at the window's top the material is Mica, not Mica Alt.
         save_settings(theme="light", showTabs=False)
-        record("no-bar-light", mail_first=False)
+        record("no-bar-light")
         save_settings(theme="dark")
-        record("no-bar-dark", mail_first=False)
+        record("no-bar-dark")
         save_settings(showTabs=True)
         # A window made again after the app was hidden to the tray.
         save_settings(theme="light", windowFrame="integrated", closeToTray=True, showTrayIcon=True)
