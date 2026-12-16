@@ -482,7 +482,7 @@ def mail_button(hwnd):
     """The first destination of the rail, in screen pixels, under a top bar or without."""
     x, y, _, _ = client_on_screen(hwnd)
     scale = user32.GetDpiForWindow(hwnd) / 96
-    return x + round(28 * scale), y + round(76 * scale)
+    return x + round(24 * scale), y + round(68 * scale)
 
 
 def deactivate():
