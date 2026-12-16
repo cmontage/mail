@@ -7,6 +7,11 @@ ways, light and dark, with each presenter, and its colors are measured: a
 ground that differs between the two photographs, or that runs from one color
 to another across the wallpaper's fields, is the live material.
 
+The app is also photographed while the system's own light or dark differs
+from the app's, as the system changes under an app that follows it, without a
+tab bar, with the system's title bar, and in a window made again after the
+app was hidden to the tray.
+
 Usage: python capture_app.py OUT_DIR APP_EXE
 """
 import ctypes
@@ -155,10 +160,7 @@ def set_resolution(width, height):
 def turn_transparency_on():
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PERSONALIZE) as handle:
         winreg.SetValueEx(handle, "EnableTransparency", 0, winreg.REG_DWORD, 1)
-    result = ctypes.c_size_t()
-    # WM_SETTINGCHANGE to every top-level window, as Settings sends it.
-    user32.SendMessageTimeoutW(wintypes.HWND(0xFFFF), 0x001A, 0, "ImmersiveColorSet", 0x0002,
-                               2000, ctypes.byref(result))
+    announce_colors()
 
 
 def set_wallpaper(out):
@@ -173,6 +175,23 @@ def set_wallpaper(out):
     path = (out / "wallpaper.bmp").resolve()
     Image.fromarray(np.ascontiguousarray(pixels)).save(path)
     # SPI_SETDESKWALLPAPER, written to the profile and announced.
+    return bool(user32.SystemParametersInfoW(20, 0, str(path), 3))
+
+
+def set_scenic_wallpaper(out):
+    """Soft fields of color, as a desktop picture has them, for the photographs to show."""
+    width, height = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    y, x = np.mgrid[0:height, 0:width].astype(np.float64)
+    image = np.zeros((height, width, 3)) + np.array([16.0, 30.0, 74.0])
+    fields = ((0.18, 0.30, 0.42, (0, 120, 212)), (0.78, 0.22, 0.38, (136, 23, 152)),
+              (0.58, 0.88, 0.46, (255, 140, 0)), (0.08, 0.92, 0.34, (0, 178, 148)))
+    for center_x, center_y, radius, color in fields:
+        distance = ((x - center_x * width) ** 2 + (y - center_y * height) ** 2) / (
+            radius * width) ** 2
+        weight = np.exp(-2.5 * distance)[..., None]
+        image = image * (1.0 - weight) + np.array(color, dtype=np.float64) * weight
+    path = (out / "wallpaper-scenic.bmp").resolve()
+    Image.fromarray(np.clip(image, 0, 255).astype(np.uint8)).save(path)
     return bool(user32.SystemParametersInfoW(20, 0, str(path), 3))
 
 
@@ -201,20 +220,54 @@ def seed_local_account():
         con.close()
 
 
-def set_theme(theme):
-    """The saved settings with this theme. A row that isn't there yet gets the two fields a
+def save_settings(**fields):
+    """The saved settings with these fields. A row that isn't there yet gets the field a
     saved row must hold."""
     con = sqlite3.connect(database())
     try:
         row = con.execute("SELECT value FROM app_settings WHERE key = 'settings'").fetchone()
         settings = json.loads(row[0]) if row else {"undoSendSeconds": 10}
-        settings["theme"] = theme
+        settings.update(fields)
         con.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('settings', ?)",
                     (json.dumps(settings),))
         con.commit()
         return bool(row)
     finally:
         con.close()
+
+
+def saved_settings():
+    con = sqlite3.connect(database())
+    try:
+        row = con.execute("SELECT value FROM app_settings WHERE key = 'settings'").fetchone()
+        return json.loads(row[0]) if row else None
+    finally:
+        con.close()
+
+
+def announce_colors():
+    result = ctypes.c_size_t()
+    # WM_SETTINGCHANGE to every top-level window, as Settings sends it.
+    user32.SendMessageTimeoutW(wintypes.HWND(0xFFFF), 0x001A, 0, "ImmersiveColorSet", 0x0002,
+                               2000, ctypes.byref(result))
+
+
+def set_system_light(light):
+    """Windows' own choice of light or dark for apps."""
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PERSONALIZE) as handle:
+        winreg.SetValueEx(handle, "AppsUseLightTheme", 0, winreg.REG_DWORD, int(light))
+    announce_colors()
+
+
+def window_attributes(hwnd):
+    """What DWM holds for the window: its backdrop's type and its dark mode."""
+    found = {}
+    for name, attribute in (("backdrop", 38), ("dark", 20)):
+        value = ctypes.c_int(-1)
+        result = dwmapi.DwmGetWindowAttribute(hwnd, attribute, ctypes.byref(value),
+                                              ctypes.sizeof(value))
+        found[name] = value.value if result >= 0 else f"0x{result & 0xFFFFFFFF:08X}"
+    return found
 
 
 def app_windows(pid):
@@ -305,6 +358,7 @@ def photograph(hwnd, path):
         "client": client,
         "scale": scale,
         "foreground": foreground_facts(),
+        "dwm": window_attributes(hwnd),
         # The rail between its destinations and Settings, the strip between the tabs and the
         # window's buttons, and the page.
         "rail": region(image, box, client, scale, 4, 300, 44, -120),
@@ -387,12 +441,19 @@ class App:
 
 
 def activate(hwnd):
-    """Click the bar at the window's top, left of its buttons, where nothing answers."""
-    x, y, width, _ = client_on_screen(hwnd)
+    """Click the rail between its destinations and Settings, where nothing answers."""
+    x, y, _, height = client_on_screen(hwnd)
     scale = user32.GetDpiForWindow(hwnd) / 96
-    click(x + width - round(300 * scale), y + round(20 * scale))
+    click(x + round(24 * scale), y + height - round(260 * scale))
     time.sleep(0.4)
     park_cursor()
+
+
+def mail_button(hwnd):
+    """The first destination of the rail, in screen pixels, under a top bar or without."""
+    x, y, _, _ = client_on_screen(hwnd)
+    scale = user32.GetDpiForWindow(hwnd) / 96
+    return x + round(28 * scale), y + round(76 * scale)
 
 
 def deactivate():
@@ -409,9 +470,18 @@ def settings_button(hwnd):
     return x + round(24 * scale), y + height - round(28 * scale)
 
 
+def place(hwnd):
+    left, top, width, height = PLACE
+    # SWP_NOZORDER | SWP_NOACTIVATE
+    user32.SetWindowPos(hwnd, None, left, top, width, height, 0x0004 | 0x0010)
+
+
 def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=False,
-        wait_gpu=False):
-    record = {"name": name, "environment": environment or {}}
+        wait_gpu=False, steps=(), mail_first=True, kill=False):
+    """One launch of the app. `steps` are (suffix, action) pairs: each action gets the app and
+    its window and returns the window to photograph under that suffix, or None for the same
+    one."""
+    record = {"name": name, "environment": environment or {}, "saved": saved_settings()}
     app = App(exe, environment)
     try:
         record["ready"] = app.wait_for(METRIC_PREFIX, READY_EVENT, READY_SECONDS)
@@ -422,11 +492,15 @@ def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=Fa
         if not hwnd:
             record["error"] = "no window"
             return record
-        left, top, width, height = PLACE
-        # SWP_NOZORDER | SWP_NOACTIVATE
-        user32.SetWindowPos(hwnd, None, left, top, width, height, 0x0004 | 0x0010)
+        place(hwnd)
         app.drain(settle)
         activate(hwnd)
+        if mail_first:
+            # The app opens on the workspace it was closed in.
+            app.drain(0.6)
+            click(*mail_button(hwnd))
+            time.sleep(0.3)
+            park_cursor()
         app.drain(settle)
         record["active"] = photograph(hwnd, out / f"{name}-active.png")
         if inactive:
@@ -441,12 +515,74 @@ def run(out, exe, name, environment=None, settle=3.0, inactive=True, settings=Fa
             park_cursor()
             app.drain(settle + 2.0)
             record["settings"] = photograph(hwnd, out / f"{name}-settings.png")
+            click(*mail_button(hwnd))
+            time.sleep(0.3)
+            park_cursor()
+            app.drain(1.5)
+        for suffix, action in steps:
+            hwnd = action(app, hwnd) or hwnd
+            app.drain(settle)
+            record[suffix] = photograph(hwnd, out / f"{name}-{suffix}.png")
         ImageGrab.grab(all_screens=True).save(out / f"{name}-screen.png")
+    except Exception as error:  # noqa: BLE001 - a failed step is a finding of the probe
+        record["error"] = repr(error)
     finally:
-        record["exit"] = app.close()
+        if kill:
+            app.process.kill()
+            app.process.wait()
+            app.drain(2)
+            record["exit"] = "killed"
+        else:
+            record["exit"] = app.close()
         record["log"] = app.log()
         record["lines"] = len(app.output)
     return record
+
+
+def system_dark(app, hwnd):
+    set_system_light(False)
+    app.drain(2.0)
+
+
+def system_light(app, hwnd):
+    set_system_light(True)
+    app.drain(2.0)
+
+
+def settings_announced(app, hwnd):
+    """Windows announces a change of its settings while the app's theme isn't the system's."""
+    announce_colors()
+    app.drain(2.0)
+
+
+def enlarged(app, hwnd):
+    left, top, width, height = PLACE
+    user32.SetWindowPos(hwnd, None, left - 60, top - 40, width + 240, height + 100,
+                        0x0004 | 0x0010)
+    app.drain(1.0)
+
+
+def hidden_and_shown(exe):
+    """Close the window, which hides the app to the tray, and launch the app again, which
+    shows the one that runs in a new window."""
+    def action(app, hwnd):
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and app_windows(app.process.pid):
+            app.drain(0.3)
+        if app_windows(app.process.pid) or app.process.poll() is not None:
+            raise RuntimeError("the window did not hide to the tray")
+        app.drain(2.0)
+        subprocess.run([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=60, check=False)
+        shown = app.window(30)
+        if not shown:
+            raise RuntimeError("the window did not come back")
+        place(shown)
+        app.drain(2.0)
+        activate(shown)
+        return shown
+    return action
 
 
 def main():
@@ -474,19 +610,59 @@ def main():
         sys.stdout.flush()
 
     # A new profile opens on the welcome screen, which covers the window.
-    record("welcome-light", inactive=False)
+    record("welcome-light", inactive=False, mail_first=False)
     seed_local_account()
-    facts["settings_row_existed"] = set_theme("light")
-    record("mail-light", settings=True)
-    set_theme("dark")
-    record("mail-dark", settings=True)
-    set_theme("light")
+    facts["settings_row_existed"] = save_settings(theme="light")
+    record("mail-light", settings=True, steps=[("enlarged", enlarged)])
+    # The app's theme against the system's, which stays light.
+    save_settings(theme="dark")
+    record("mail-dark", settings=True, steps=[("announced", settings_announced)])
+    # The system dark under a light app.
+    save_settings(theme="light")
+    set_system_light(False)
+    time.sleep(2.0)
+    record("system-dark-app-light", inactive=False)
+    set_system_light(True)
+    time.sleep(2.0)
+    # An app that follows the system, which changes under it.
+    save_settings(theme="system")
+    record("follow", inactive=False,
+           steps=[("system-dark", system_dark), ("system-light", system_light)])
+    set_system_light(True)
+    # The system's own title bar, over the app's tab bar.
+    save_settings(theme="light", windowFrame="system")
+    record("system-frame-light")
+    save_settings(theme="dark")
+    record("system-frame-dark", inactive=False)
+    # Without a bar at the window's top the material is Mica, not Mica Alt. The rail starts
+    # higher then, so nothing is clicked in it.
+    save_settings(theme="light", showTabs=False)
+    record("no-bar-light", mail_first=False)
+    save_settings(theme="dark")
+    record("no-bar-dark", mail_first=False)
+    save_settings(showTabs=True)
+    # A window made again after the app was hidden to the tray.
+    save_settings(theme="light", windowFrame="integrated", closeToTray=True, showTrayIcon=True)
+    record("tray-light", inactive=False, steps=[("shown-again", hidden_and_shown(exe))],
+           kill=True)
+    save_settings(theme="dark")
+    record("tray-dark", inactive=False, steps=[("shown-again", hidden_and_shown(exe))],
+           kill=True)
+    save_settings(theme="light", closeToTray=False, showTrayIcon=False)
+    # The other presenters.
     record("gdi-light", {"SLINT_SOFTWARE_GDI": "1"}, inactive=False)
     record("gpu-light", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
            wait_gpu=True)
-    set_theme("dark")
+    save_settings(theme="dark")
     record("gpu-dark", {"FLECTAR_RENDERER": "gpu", "SLINT_WGPU_CPU": "1"}, settle=10.0,
            inactive=False, wait_gpu=True)
+    # The same window over a desktop picture's soft colors.
+    facts["scenic_wallpaper_set"] = set_scenic_wallpaper(out)
+    time.sleep(3.0)
+    save_settings(theme="light")
+    record("scenic-light", settings=True)
+    save_settings(theme="dark")
+    record("scenic-dark", settings=True)
     (out / "results.json").write_text(json.dumps({"facts": facts, "runs": records}, indent=1),
                                       encoding="utf-8")
 
